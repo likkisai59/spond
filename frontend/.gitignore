@@ -34,3 +34,4 @@ test-results/
 # Test coverage
 coverage/
 *.lcov
+/.amplify/

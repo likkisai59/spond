@@ -9,6 +9,7 @@ export interface MessagesService {
   sendMessage(conversationId: string, content: string): Promise<ChatMessage>;
   createDirectConversation(targetUserId: string): Promise<Conversation>;
   createGroupConversation(groupId: string, groupName: string): Promise<Conversation>;
+  markAsRead(conversationId: string): Promise<void>;
 }
 
 export const messagesService: MessagesService = {
@@ -54,5 +55,12 @@ export const messagesService: MessagesService = {
   createGroupConversation: async (groupId: string, groupName: string) => {
     const { data } = await apiClient.post("/api/v1/conversations/group", { group_id: groupId, group_name: groupName });
     return data?.data || data;
+  },
+  markAsRead: async (conversationId: string) => {
+    try {
+      await apiClient.post(`/api/v1/conversations/${conversationId}/messages/read`);
+    } catch {
+      // Non-blocking
+    }
   },
 };

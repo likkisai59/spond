@@ -10,12 +10,14 @@ import { fetchGroupsThunk } from "./groups-slice";
 
 export interface MessagesState {
   conversations: Conversation[];
+  activeConversationId: string | null;
   status: "idle" | "loading" | "succeeded" | "failed";
   error: string | null;
 }
 
 const initialState: MessagesState = { 
   conversations: [],
+  activeConversationId: null,
   status: "idle",
   error: null,
 };
@@ -49,15 +51,27 @@ export const sendMessageThunk = createAsyncThunk(
   }
 );
 
+export const markAsReadThunk = createAsyncThunk(
+  "sports/messages/markAsRead",
+  async (conversationId: string) => {
+    await messagesService.markAsRead(conversationId);
+    return conversationId;
+  }
+);
+
 const messagesSlice = createSlice({
   name: "sports/messages",
   initialState,
   reducers: {
     conversationOpened(state, action: PayloadAction<string>) {
+      state.activeConversationId = action.payload;
       const conversation = state.conversations.find(
-        (c) => c.id === action.payload
+        (c) => c.id === action.payload || c.groupId === action.payload
       );
       if (conversation) conversation.unreadCount = 0;
+    },
+    conversationClosed(state) {
+      state.activeConversationId = null;
     },
     messageSent(state, action: PayloadAction<{ conversationId: string; content: string }>) {
       const conversation = state.conversations.find(
@@ -82,37 +96,53 @@ const messagesSlice = createSlice({
       state,
       action: PayloadAction<{
         conversationId: string;
+        groupId?: string;
+        currentUserId?: string;
         message: ChatMessage;
       }>
     ) {
+      const { conversationId, groupId, currentUserId, message } = action.payload;
       const conversation = state.conversations.find(
-        (c) => c.id === action.payload.conversationId
+        (c) =>
+          c.id === conversationId ||
+          (groupId ? c.id === groupId || c.groupId === groupId : false)
       );
       if (!conversation) return;
       if (!conversation.messages) conversation.messages = [];
-      
+
       // Prevent duplicates by ID
-      if (conversation.messages.find((m: ChatMessage) => m.id === action.payload.message.id)) return;
+      if (message.id && conversation.messages.find((m: ChatMessage) => m.id === message.id)) return;
+
+      const isMine = Boolean(
+        message.isMine ||
+        message.senderId === "me" ||
+        (currentUserId && message.senderId === currentUserId)
+      );
 
       // Check if this matches a locally sent optimistic message
       const pendingIndex = conversation.messages.findIndex(
         (m: ChatMessage) =>
-          (m.isMine || m.senderId === "me" || m.senderId === action.payload.message.senderId) &&
-          m.content === action.payload.message.content
+          (m.isMine || m.senderId === "me" || m.senderId === message.senderId) &&
+          m.content === message.content
       );
 
       if (pendingIndex !== -1) {
         conversation.messages[pendingIndex] = {
-          ...action.payload.message,
+          ...message,
           isMine: true,
         };
       } else {
-        conversation.messages.push(action.payload.message);
-        conversation.unreadCount += 1;
+        conversation.messages.push({ ...message, isMine });
+        const isCurrentlyActive =
+          state.activeConversationId === conversation.id ||
+          (conversation.groupId ? state.activeConversationId === conversation.groupId : false);
+        if (!isMine && !isCurrentlyActive) {
+          conversation.unreadCount += 1;
+        }
       }
 
-      conversation.lastMessage = action.payload.message.content;
-      conversation.lastMessageAt = action.payload.message.sentAt;
+      conversation.lastMessage = message.content;
+      conversation.lastMessageAt = message.sentAt;
     },
   },
 
@@ -133,6 +163,7 @@ const messagesSlice = createSlice({
           lastMessageAt: conv.lastMessageAt || conv.last_message_at || new Date().toISOString(),
           unreadCount: conv.unreadCount || conv.unread_count || 0,
           messages: state.conversations.find(c => c.id === (conv.id || conv._id))?.messages || conv.messages || [],
+          participantIds: conv.participantIds || conv.participant_ids || [],
           createdAt: conv.createdAt || conv.created_at || new Date().toISOString(),
           updatedAt: conv.updatedAt || conv.updated_at || new Date().toISOString(),
         }));
@@ -164,6 +195,7 @@ const messagesSlice = createSlice({
           lastMessageAt: conv.lastMessageAt || conv.last_message_at || new Date().toISOString(),
           unreadCount: 0,
           messages: [],
+          participantIds: conv.participantIds || conv.participant_ids || [],
           createdAt: conv.createdAt || conv.created_at || new Date().toISOString(),
           updatedAt: conv.updatedAt || conv.updated_at || new Date().toISOString(),
         };
@@ -187,6 +219,7 @@ const messagesSlice = createSlice({
           return (
             existing ?? {
               id: group.id,
+              groupId: group.id,
               type: "Group",
               name: group.name,
               lastMessage: "No messages yet. Start team discussion.",
@@ -205,6 +238,6 @@ const messagesSlice = createSlice({
 
 });
 
-export const { conversationOpened, messageSent, messageReceived } =
+export const { conversationOpened, conversationClosed, messageSent, messageReceived } =
   messagesSlice.actions;
 export default messagesSlice.reducer;

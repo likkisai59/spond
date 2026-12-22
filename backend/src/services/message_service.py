@@ -116,8 +116,77 @@ class MessageService:
                     "created_at": grp.get("created_at").isoformat() if hasattr(grp.get("created_at"), "isoformat") else (grp.get("created_at") or now_iso),
                     "updated_at": grp.get("updated_at").isoformat() if hasattr(grp.get("updated_at"), "isoformat") else (grp.get("updated_at") or now_iso),
                 })
-            
+
+        # 4. Compute real unread_count per conversation in a single aggregation query
+        all_conv_keys = []
+        for conv in conversations:
+            cid = conv.get("id")
+            gid = conv.get("group_id")
+            if cid:
+                all_conv_keys.append(str(cid))
+            if gid and str(gid) != str(cid):
+                all_conv_keys.append(str(gid))
+
+        unread_map: Dict[str, int] = {}
+        if all_conv_keys:
+            pipeline = [
+                {
+                    "$match": {
+                        "conversation_id": {"$in": list(set(all_conv_keys))},
+                        "sender_id": {"$ne": user_id},
+                        "read_at": None,
+                        "is_deleted": {"$ne": True},
+                    }
+                },
+                {"$group": {"_id": "$conversation_id", "count": {"$sum": 1}}},
+            ]
+            async for row in self.messages.collection.aggregate(pipeline):
+                unread_map[str(row["_id"])] = int(row.get("count", 0))
+
+        for conv in conversations:
+            cid = str(conv.get("id") or "")
+            gid = str(conv.get("group_id") or "")
+            count = unread_map.get(cid, 0)
+            if gid and gid != cid:
+                count += unread_map.get(gid, 0)
+            conv["unread_count"] = count
+
         return conversations
+
+    async def _get_conversation_participants(self, conv: Dict[str, Any]) -> List[str]:
+        participants = set()
+        for field in ("client_id", "band_id", "venue_owner_id"):
+            val = conv.get(field)
+            if val:
+                participants.add(str(val))
+        for pid in (conv.get("participant_ids") or []):
+            if pid:
+                participants.add(str(pid))
+
+        group_id = conv.get("group_id")
+        if group_id:
+            from src.constants.collections import SPORTS_GROUPS, SPORTS_GROUP_MEMBERS
+            db = self.conversations.collection.database
+            members_col = db[SPORTS_GROUP_MEMBERS]
+            groups_col = db[SPORTS_GROUPS]
+
+            async for m in members_col.find({"group_id": str(group_id)}):
+                uid = m.get("user_id") or m.get("userId")
+                status = m.get("status", "Active")
+                if uid and status == "Active":
+                    participants.add(str(uid))
+
+            grp = None
+            if ObjectId.is_valid(str(group_id)):
+                grp = await groups_col.find_one({"_id": ObjectId(str(group_id))})
+            if not grp:
+                grp = await groups_col.find_one({"id": str(group_id)})
+            if grp:
+                owner = grp.get("created_by") or grp.get("createdBy")
+                if owner:
+                    participants.add(str(owner))
+
+        return list(participants)
 
     async def get_conversation(self, conversation_id: str, user_id: str) -> Dict[str, Any]:
         doc = await self.conversations.find_by_id(conversation_id)
@@ -333,12 +402,13 @@ class MessageService:
         return created
 
     async def get_messages(self, conversation_id: str, user_id: str, page: int = 1, limit: int = 50) -> List[Dict[str, Any]]:
-        # Verify access
-        await self.get_conversation(conversation_id, user_id)
-        
+        # Verify access and resolve synthetic group IDs to the stored conversation ID
+        conv = await self.get_conversation(conversation_id, user_id)
+        conv_keys = list({k for k in (conversation_id, conv.get("id"), conv.get("group_id")) if k})
+
         skip = (page - 1) * limit
         messages_docs = await self.messages.find_many(
-            {"conversation_id": conversation_id},
+            {"conversation_id": {"$in": conv_keys}},
             sort=[("created_at", -1)],
             skip=skip,
             limit=limit
@@ -368,9 +438,25 @@ class MessageService:
         sender = await UserRepository().find_by_id(sender_id)
         sender_name = sender.get("full_name", "Unknown User") if sender else "Unknown User"
         now = utc_now()
-        
+
+        # Resolve conversation (supports both conversation _id and sports group_id)
+        try:
+            conv = await self.conversations.find_by_id(conversation_id)
+        except ValueError:
+            conv = None
+        if not conv:
+            conv = await self.conversations.find_one({"group_id": conversation_id})
+        if not conv:
+            try:
+                conv = await self.get_conversation(conversation_id, sender_id)
+            except Exception:
+                conv = None
+
+        target_conv_id = str(conv.get("id") or conv.get("_id")) if conv else conversation_id
+        group_id = conv.get("group_id") if conv else None
+
         msg_doc = {
-            "conversation_id": conversation_id,
+            "conversation_id": target_conv_id,
             "sender_id": sender_id,
             "sender_name": sender_name,
             "message_type": message_type,
@@ -390,7 +476,7 @@ class MessageService:
         created_msg = await self.messages.insert(msg_doc)
         
         # Update conversation last message
-        await self.conversations.update_by_id(conversation_id, {
+        await self.conversations.update_by_id(target_conv_id, {
             "last_message_at": now,
             "last_message": payload.content if payload.content else "Sent an attachment"
         })
@@ -403,32 +489,40 @@ class MessageService:
         # Broadcast real-time message
         from src.services.websocket_manager import manager
 
-        # Broadcast directly to connected chat room participants
-        await manager.broadcast_to_room(
-            {
-                "id": created_msg.get("id"),
-                "conversationId": conversation_id,
-                "senderId": sender_id,
-                "senderName": sender_name,
-                "content": created_msg.get("content", ""),
-                "sentAt": created_msg.get("created_at"),
-                "isMine": False,
-                "type": "messaging",
-                "event": "message.created",
-                "data": created_msg
+        ws_payload = {
+            "id": created_msg.get("id"),
+            "conversationId": target_conv_id,
+            "groupId": group_id,
+            "senderId": sender_id,
+            "senderName": sender_name,
+            "content": created_msg.get("content", ""),
+            "sentAt": created_msg.get("created_at"),
+            "isMine": False,
+            "type": "messaging",
+            "event": "message.created",
+            "data": {
+                **created_msg,
+                "conversationId": target_conv_id,
+                "groupId": group_id,
             },
-            conversation_id
-        )
+        }
 
-        conv = await self.conversations.find_by_id(conversation_id)
+        # Broadcast directly to connected chat room participants (both target_conv_id and alias conversation_id)
+        for room_id in {target_conv_id, conversation_id}:
+            await manager.broadcast_to_room(ws_payload, room_id)
+
         if conv:
-            participants = list(set([p for p in [conv.get("client_id"), conv.get("band_id"), conv.get("venue_owner_id")] if p] + (conv.get("participant_ids") or [])))
+            participants = await self._get_conversation_participants(conv)
             
-            # Send Notifications to everyone except sender
+            # Send Notifications & live messaging event to everyone except sender
             notif_service = NotificationService()
-            for p in set(participants):
+            for p in participants:
                 await manager.send_personal_message(
-                    {"type": "messaging", "event": "message.created", "data": created_msg},
+                    {
+                        "type": "messaging",
+                        "event": "message.created",
+                        "data": ws_payload["data"],
+                    },
                     p
                 )
                 
@@ -436,11 +530,19 @@ class MessageService:
                     msg_preview = payload.content if payload.content else "Sent an attachment"
                     if len(msg_preview) > 50:
                         msg_preview = msg_preview[:47] + "..."
-                        
+                    
+                    if group_id:
+                        conv_name = conv.get("name") or "Team Chat"
+                        notif_title = f"New message in {conv_name}"
+                        notif_body = f"{sender_name}: {msg_preview}"
+                    else:
+                        notif_title = f"New message from {sender_name}"
+                        notif_body = msg_preview
+
                     await notif_service.create_notification(
                         user_id=p,
-                        title="New Message",
-                        message=f"You received a new message: {msg_preview}",
+                        title=notif_title,
+                        message=notif_body,
                         notification_type="NEW_MESSAGE",
                         module="messages"
                     )
@@ -448,10 +550,13 @@ class MessageService:
         return created_msg
         
     async def mark_as_read(self, conversation_id: str, user_id: str) -> List[Dict[str, Any]]:
+        conv = await self.get_conversation(conversation_id, user_id)
+        conv_keys = list({k for k in (conversation_id, conv.get("id"), conv.get("group_id")) if k})
+
         # Find all unread messages in conversation not sent by user
         now = utc_now()
         query = {
-            "conversation_id": conversation_id,
+            "conversation_id": {"$in": conv_keys},
             "sender_id": {"$ne": user_id},
             "read_at": None
         }
@@ -463,7 +568,7 @@ class MessageService:
         
         # Return updated messages
         updated_cursor = self.messages.collection.find({
-            "conversation_id": conversation_id,
+            "conversation_id": {"$in": conv_keys},
             "sender_id": {"$ne": user_id},
             "read_at": now
         })

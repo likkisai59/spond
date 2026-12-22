@@ -149,7 +149,7 @@ async def send_attachment(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-@router.post("/conversations/{conversation_id}/messages/read", response_model=List[Dict[str, Any]])
+@router.post("/conversations/{conversation_id}/messages/read", response_model=Dict[str, Any])
 async def mark_as_read(
     conversation_id: str,
     current_user: dict = Depends(get_current_user),

@@ -5,12 +5,9 @@ import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   MessageSquare,
-  Plus,
   Search,
   Send,
-  User,
   Users,
-  X,
 } from "lucide-react";
 import { Breadcrumb } from "@/components/layout/breadcrumb";
 import { PageContainer } from "@/components/layout/page-container";
@@ -19,7 +16,6 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyCard } from "@/components/cards";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useAuth, useDebounce } from "@/hooks";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
@@ -28,8 +24,10 @@ import { fetchGroupsThunk } from "@/store/sports/groups-slice";
 import {
   messageSent,
   conversationOpened,
+  conversationClosed,
   fetchConversations,
   fetchHistory,
+  markAsReadThunk,
   startDirectChatThunk,
   sendMessageThunk,
 } from "@/store/sports/messages-slice";
@@ -66,10 +64,6 @@ export function MessagesPage() {
   const debouncedSearch = useDebounce(search, 250);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // New Direct Chat Modal state
-  const [newChatModalOpen, setNewChatModalOpen] = useState(false);
-  const [memberSearch, setMemberSearch] = useState("");
-
   const { sendMessage } = useChatWebSocket(activeId);
 
   const activeConversation = useAppSelector((state) =>
@@ -98,17 +92,29 @@ export function MessagesPage() {
     return Array.from(memberMap.values());
   }, [groups, currentUser?.id]);
 
+  const existingDirectConversations = useMemo(
+    () => conversations.filter((c) => c.type === "Direct"),
+    [conversations]
+  );
+
   const filteredMembers = useMemo(() => {
-    const query = memberSearch.trim().toLowerCase();
-    if (!query) return availableMembers;
-    return availableMembers.filter(
-      (m) =>
+    const query = debouncedSearch.trim().toLowerCase();
+    return availableMembers.filter((m) => {
+      const alreadyHasDirectChat = existingDirectConversations.some(
+        (c) =>
+          c.participantIds?.includes(m.id) ||
+          c.name.trim().toLowerCase() === m.name.trim().toLowerCase()
+      );
+      if (alreadyHasDirectChat) return false;
+      if (!query) return true;
+      return (
         m.name.toLowerCase().includes(query) ||
         (m.email && m.email.toLowerCase().includes(query)) ||
         (m.role && m.role.toLowerCase().includes(query)) ||
         (m.groupName && m.groupName.toLowerCase().includes(query))
-    );
-  }, [availableMembers, memberSearch]);
+      );
+    });
+  }, [availableMembers, existingDirectConversations, debouncedSearch]);
 
   const filteredConversations = useMemo(() => {
     const query = debouncedSearch.trim().toLowerCase();
@@ -126,12 +132,16 @@ export function MessagesPage() {
   useEffect(() => {
     dispatch(fetchConversations());
     dispatch(fetchGroupsThunk());
+    return () => {
+      dispatch(conversationClosed());
+    };
   }, [dispatch]);
 
   const handleSelect = (conversationId: string) => {
     setActiveId(conversationId);
     dispatch(conversationOpened(conversationId));
     dispatch(fetchHistory(conversationId));
+    dispatch(markAsReadThunk(conversationId));
   };
 
   const paramConversationId = searchParams.get("conversationId");
@@ -166,8 +176,7 @@ export function MessagesPage() {
         const convId = res.id || res._id;
         if (convId) {
           handleSelect(convId);
-          setNewChatModalOpen(false);
-          setMemberSearch("");
+          setSearch("");
         }
       }
     } catch (err) {
@@ -238,56 +247,94 @@ export function MessagesPage() {
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search conversations…"
+                placeholder={
+                  filter === "Direct"
+                    ? "Search direct chats or members…"
+                    : "Search conversations…"
+                }
                 className="pl-9"
-                aria-label="Search conversations"
+                aria-label={
+                  filter === "Direct"
+                    ? "Search direct chats or members"
+                    : "Search conversations"
+                }
               />
             </div>
-            <div className="flex items-center justify-between gap-1.5">
-              <div className="flex gap-1.5">
-                {(["all", "Group", "Direct"] as const).map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    onClick={() => setFilter(item)}
-                    className={cn(
-                      "rounded-full px-3 py-1.5 text-xs font-bold transition-colors",
-                      filter === item
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {item === "Group" ? "Groups" : item === "Direct" ? "Direct" : "All"}
-                  </button>
-                ))}
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1 px-2.5 text-xs font-semibold"
-                onClick={() => setNewChatModalOpen(true)}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Direct</span>
-              </Button>
+            <div className="flex gap-1.5">
+              {(["all", "Group", "Direct"] as const).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => setFilter(item)}
+                  className={cn(
+                    "rounded-full px-3 py-1.5 text-xs font-bold transition-colors",
+                    filter === item
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {item === "Group" ? "Groups" : item === "Direct" ? "Direct" : "All"}
+                </button>
+              ))}
             </div>
           </div>
 
           <div className="max-h-[420px] flex-1 space-y-1 overflow-y-auto p-2 md:max-h-[560px]">
-            {filteredConversations.length > 0 ? (
-              filteredConversations.map((conversation) => (
-                <ConversationCard
-                  key={conversation.id}
-                  conversation={conversation}
-                  isActive={conversation.id === activeId}
-                  onSelect={handleSelect}
-                />
-              ))
-            ) : (
+            {filteredConversations.map((conversation) => (
+              <ConversationCard
+                key={conversation.id}
+                conversation={conversation}
+                isActive={conversation.id === activeId}
+                onSelect={handleSelect}
+              />
+            ))}
+
+            {filter === "Direct" && filteredMembers.length > 0 ? (
+              <div className="pt-2">
+                <p className="px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Start direct chat
+                </p>
+                <div className="space-y-1">
+                  {filteredMembers.map((member) => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      onClick={() => handleStartDirectChat(member.id)}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-muted focus:bg-muted"
+                    >
+                      <Avatar className="h-10 w-10 shrink-0">
+                        <AvatarFallback>{getInitials(member.name)}</AvatarFallback>
+                      </Avatar>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span className="truncate text-sm font-bold">
+                            {member.name}
+                          </span>
+                          {member.role ? (
+                            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                              {member.role}
+                            </Badge>
+                          ) : null}
+                        </span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {member.groupName || member.email || "Member"}
+                        </span>
+                      </span>
+                      <MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {filteredConversations.length === 0 &&
+            (filter !== "Direct" || filteredMembers.length === 0) ? (
               <p className="px-3 py-10 text-center text-sm text-muted-foreground">
-                No conversations found.
+                {filter === "Direct"
+                  ? "No direct chats or matching members found."
+                  : "No conversations found."}
               </p>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -299,7 +346,10 @@ export function MessagesPage() {
                   variant="ghost"
                   size="icon"
                   className="rounded-full md:hidden"
-                  onClick={() => setActiveId(null)}
+                  onClick={() => {
+                    setActiveId(null);
+                    dispatch(conversationClosed());
+                  }}
                   aria-label="Back to conversations"
                 >
                   <ArrowLeft />
@@ -415,65 +465,6 @@ export function MessagesPage() {
           )}
         </div>
       </div>
-
-      <Dialog open={newChatModalOpen} onOpenChange={setNewChatModalOpen}>
-        <DialogContent onClose={() => setNewChatModalOpen(false)} className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>New Direct Message</DialogTitle>
-            <DialogDescription>
-              Select a member from any of your sports groups to start a 1-on-1 private chat.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="relative mt-2">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={memberSearch}
-              onChange={(e) => setMemberSearch(e.target.value)}
-              placeholder="Search members by name, email, or role…"
-              className="pl-9"
-              autoFocus
-            />
-          </div>
-
-          <div className="mt-4 max-h-[300px] space-y-1 overflow-y-auto pr-1">
-            {filteredMembers.length > 0 ? (
-              filteredMembers.map((member) => (
-                <button
-                  key={member.id}
-                  type="button"
-                  onClick={() => handleStartDirectChat(member.id)}
-                  className="flex w-full items-center gap-3 rounded-lg p-2.5 text-left transition-colors hover:bg-muted/80 focus:bg-muted/80"
-                >
-                  <Avatar className="h-9 w-9">
-                    <AvatarFallback>{getInitials(member.name)}</AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-sm font-bold">{member.name}</p>
-                      {member.role ? (
-                        <Badge variant="outline" className="text-[10px] py-0 px-1.5">
-                          {member.role}
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {member.email || member.groupName}
-                    </p>
-                  </div>
-                  <MessageSquare className="h-4 w-4 text-muted-foreground" />
-                </button>
-              ))
-            ) : (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                {availableMembers.length === 0
-                  ? "No other members found in your groups."
-                  : "No members match your search."}
-              </p>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
     </PageContainer>
   );
 }

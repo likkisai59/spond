@@ -273,6 +273,8 @@ export interface Conversation extends BaseEntity {
   lastMessageAt: string;
   unreadCount: number;
   messages: ChatMessage[];
+  participantIds?: string[];
+  groupId?: string;
 }
 
 export const FILE_TYPES = [

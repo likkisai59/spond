@@ -5,9 +5,9 @@ import { BAND_CLIENT_NAV, BAND_ARTIST_NAV, BAND_VENUE_NAV, PRODUCT_CONFIGS, SPOR
 import { useSidebar } from "@/hooks";
 import { usePathname } from "next/navigation";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { selectAllGroups, selectUnreadMessagesCount } from "@/store/sports/selectors";
+import { selectAllGroups, selectAllConversations, selectUnreadMessagesCount } from "@/store/sports/selectors";
 import { fetchGroupsThunk } from "@/store/sports/groups-slice";
-import { fetchConversations } from "@/store/sports/messages-slice";
+import { fetchConversations, markAsReadThunk, messageReceived } from "@/store/sports/messages-slice";
 import { fetchNotifications, notificationAdded } from "@/store/slices/notification-slice";
 import { canUserAccessFeatureInGroups } from "@/sports/utils/permissions";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
@@ -48,7 +48,16 @@ export function DashboardLayout({
   const accessToken = useAppSelector((state) => state.auth.accessToken);
   const unreadMessagesCount = useAppSelector(selectUnreadMessagesCount);
   const groups = useAppSelector(selectAllGroups);
+  const conversations = useAppSelector(selectAllConversations);
+  const activeConversationId = useAppSelector((state) => state.sports.messages.activeConversationId);
   const pathname = usePathname();
+
+  const conversationsRef = React.useRef(conversations);
+  conversationsRef.current = conversations;
+  const activeConversationIdRef = React.useRef(activeConversationId);
+  activeConversationIdRef.current = activeConversationId;
+  const userIdRef = React.useRef(user?.id);
+  userIdRef.current = user?.id;
 
   React.useEffect(() => {
     setMounted(true);
@@ -64,23 +73,83 @@ export function DashboardLayout({
       notificationWs.connect(accessToken);
     }
     
-    const unsubscribe = notificationWs.onNotification((notification) => {
+    const unsubscribeNotif = notificationWs.onNotification((notification) => {
       // Notification is already an object from backend, dispatch to add it to state
       dispatch(notificationAdded({
         title: notification.title,
         message: notification.message,
         variant: "info"
       }));
-      // Optional: Show a toast here if you have a toast system
+    });
+
+    const unsubscribeMessaging = notificationWs.onMessagingEvent((rawEvent) => {
+      if (product !== "sports") return;
+      const evt = rawEvent as {
+        event?: string;
+        data?: {
+          id?: string;
+          _id?: string;
+          conversation_id?: string;
+          conversationId?: string;
+          groupId?: string;
+          sender_id?: string;
+          senderId?: string;
+          sender_name?: string;
+          senderName?: string;
+          content?: string;
+          created_at?: string;
+          sentAt?: string;
+        };
+      };
+      if (evt?.event !== "message.created" || !evt.data) return;
+
+      const msg = evt.data;
+      const convId = msg.conversationId || msg.conversation_id;
+      const groupId = msg.groupId;
+      const senderId = msg.senderId || msg.sender_id || "";
+      const currentUserId = userIdRef.current;
+
+      if (!convId || (currentUserId && senderId === currentUserId)) return;
+
+      const matchedConv = conversationsRef.current.find(
+        (c) => c.id === convId || (groupId ? c.id === groupId || c.groupId === groupId : false)
+      );
+
+      if (!matchedConv) {
+        dispatch(fetchConversations());
+        return;
+      }
+
+      dispatch(
+        messageReceived({
+          conversationId: convId,
+          groupId,
+          currentUserId,
+          message: {
+            id: msg.id || msg._id || `ws-${Date.now()}`,
+            senderId,
+            senderName: msg.senderName || msg.sender_name || "Member",
+            content: msg.content || "",
+            sentAt: msg.sentAt || msg.created_at || new Date().toISOString(),
+            isMine: false,
+          },
+        })
+      );
+
+      const activeId = activeConversationIdRef.current;
+      if (activeId && (activeId === matchedConv.id || (matchedConv.groupId && activeId === matchedConv.groupId))) {
+        dispatch(markAsReadThunk(matchedConv.id));
+      }
     });
     
     return () => {
-      unsubscribe();
+      unsubscribeNotif();
+      unsubscribeMessaging();
       if (accessToken) {
         notificationWs.disconnect();
       }
     };
-  }, [accessToken, dispatch]);
+  }, [accessToken, dispatch, product]);
 
   const effectiveRole = user?.role || (pathname?.includes("/band/artist") || pathname?.includes("/band/bands") ? "artist" : pathname?.includes("/band/venue") ? "venue_owner" : "client");
 

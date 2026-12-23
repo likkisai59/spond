@@ -18,6 +18,7 @@ import { venuesService } from "@/services/sports";
 import { ROUTES } from "@/constants";
 import { formatDate } from "@/utils/date";
 import { generateSlotsSchema, type GenerateSlotsFormData } from "../schemas";
+import { VenueGallery } from "../components/venue-gallery";
 
 export function OwnerVenueDetailsPage({ venueId }: { venueId: string }) {
   const dispatch = useAppDispatch();
@@ -172,6 +173,12 @@ export function OwnerVenueDetailsPage({ venueId }: { venueId: string }) {
             )}
           </div>
         }
+      />
+
+      <VenueGallery
+        venueName={venue.name}
+        images={venue.images}
+        className="mt-6"
       />
 
       <div className="mt-8 grid gap-6 lg:grid-cols-3">

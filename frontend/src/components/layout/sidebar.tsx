@@ -10,6 +10,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Logo, LogoMark } from "@/components/shared/brand";
 import { useAuth } from "@/hooks";
+import { useAppSelector } from "@/store/hooks";
+import { selectAllGroups } from "@/store/sports/selectors";
+import { getEffectiveSportsGroupRole } from "@/sports/utils/permissions";
 import { getInitials, getUserDisplayName } from "@/utils/helpers";
 import type { NavSection } from "@/types";
 import { cn } from "@/utils/cn";
@@ -207,17 +210,28 @@ function SidebarProfile({
   dark: boolean;
 }) {
   const { user } = useAuth();
+  const pathname = usePathname();
+  const groups = useAppSelector(selectAllGroups);
   const [mounted, setMounted] = React.useState(false);
 
   React.useEffect(() => {
     setMounted(true);
   }, []);
 
+  const activeGroupMatch = pathname?.match(/^\/sports\/groups\/([^/]+)/);
+  const activeGroupId = activeGroupMatch?.[1] ?? null;
+  const sportsGroupRole =
+    mounted && user && pathname?.startsWith("/sports")
+      ? getEffectiveSportsGroupRole(groups, user, activeGroupId)
+      : null;
+
   const name = mounted && user
     ? getUserDisplayName(user, "Guest user")
     : "Guest user";
   const displayRole = mounted && user
-    ? (user.role === "member" ? "Club Owner" : user.role === "sports_venue_owner" ? "Sports Venue Owner" : user.role === "venue_owner" ? "Venue Owner" : user.role === "doctor" ? "Club Doctor" : user.role)
+    ? sportsGroupRole
+      ? (sportsGroupRole === "owner" ? "Club Owner" : sportsGroupRole)
+      : (user.role === "member" ? "Club Owner" : user.role === "sports_venue_owner" ? "Sports Venue Owner" : user.role === "venue_owner" ? "Venue Owner" : user.role === "doctor" ? "Club Doctor" : user.role)
     : null;
   const role = user ? user.role : null;
 

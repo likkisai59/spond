@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from src.dependencies.auth import get_current_user as _get_current_user
 from src.constants.roles import ADMIN_ROLES
 from src.exceptions.handlers import ForbiddenError
+from src.services.notification_service import send_notification_task
 
 async def get_current_user(user: dict = Depends(_get_current_user)) -> dict:
     if user.get("role") not in ADMIN_ROLES and "sports" not in user.get("accessible_modules", []):
@@ -150,9 +151,25 @@ async def remove_member(id: str, memberId: str, _: dict = Depends(get_current_us
     return {"status": "success"}
 
 @router.put("/groups/{id}/members/{memberId}/role")
-async def update_member_role(id: str, memberId: str, data: UpdateMemberRoleRequest, _: dict = Depends(get_current_user)) -> dict:
-    await service.update_member_role(id, memberId, data)
-    return {"status": "success"}
+async def update_member_role(
+    id: str,
+    memberId: str,
+    data: UpdateMemberRoleRequest,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
+    actor: dict = Depends(get_current_user),
+) -> dict:
+    result = await service.update_member_role(id, memberId, data)
+    target_user_id = result.get("user_id")
+    if target_user_id and target_user_id != actor.get("id"):
+        background_tasks.add_task(
+            send_notification_task,
+            target_user_id,
+            "Group Role Updated",
+            f"Your role in {result['group_name']} has been changed to {result['role']}.",
+            "GROUP_ROLE_UPDATED",
+            "sports",
+        )
+    return {"status": "success", "data": result}
 
 # --- Events ---
 @router.post("/events")

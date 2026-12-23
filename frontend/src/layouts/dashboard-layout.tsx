@@ -80,6 +80,13 @@ export function DashboardLayout({
         message: notification.message,
         variant: "info"
       }));
+
+      const notifType =
+        notification.notification_type ||
+        (notification as { notificationType?: string }).notificationType;
+      if (product === "sports" && notifType === "GROUP_ROLE_UPDATED") {
+        dispatch(fetchGroupsThunk());
+      }
     });
 
     const unsubscribeMessaging = notificationWs.onMessagingEvent((rawEvent) => {

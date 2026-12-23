@@ -357,6 +357,7 @@ export interface SportsVenue extends BaseEntity {
   rating: number;
   reviewCount: number;
   amenities: string[];
+  images?: string[];
 }
 
 export const VENUE_BOOKING_STATUSES = [

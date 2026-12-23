@@ -485,7 +485,7 @@ class SportsService:
         if deleted.deleted_count == 0:
             raise NotFoundError("Member not found in group")
 
-    async def update_member_role(self, group_id: str, member_id: str, data: UpdateMemberRoleRequest) -> None:
+    async def update_member_role(self, group_id: str, member_id: str, data: UpdateMemberRoleRequest) -> dict:
         from src.database.base_repository import to_object_id
         or_conditions: list[dict] = [{"user_id": member_id}]
         try:
@@ -493,12 +493,28 @@ class SportsService:
         except Exception:
             pass
 
-        updated = await self.members.collection.update_one(
+        updated_member = await self.members.collection.find_one_and_update(
             {"group_id": group_id, "$or": or_conditions},
-            {"$set": {"role": data.role, "updated_at": utc_now().isoformat()}}
+            {"$set": {"role": data.role, "updated_at": utc_now().isoformat()}},
+            return_document=True,
         )
-        if updated.matched_count == 0:
+        if not updated_member:
             raise NotFoundError("Member not found in group")
+
+        target_user_id = updated_member.get("user_id")
+        if (not target_user_id or str(target_user_id).startswith("guest_")) and updated_member.get("email"):
+            user_doc = await self.users.find_active_by_email(updated_member["email"])
+            if user_doc:
+                target_user_id = user_doc["id"]
+
+        group = await self.groups.find_by_id(group_id)
+        return {
+            "group_id": group_id,
+            "member_id": member_id,
+            "user_id": str(target_user_id) if target_user_id and not str(target_user_id).startswith("guest_") else None,
+            "role": data.role,
+            "group_name": group.get("name", "your group") if group else "your group",
+        }
 
     # Events
     async def create_event(self, user_id: str, data: EventCreateRequest) -> dict:

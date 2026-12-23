@@ -191,16 +191,16 @@ class EmailService:
 
         try:
             msg = MIMEMultipart("alternative")
-            msg["From"] = f"Spond <{smtp_email}>"
+            msg["From"] = f"Mukijo <{smtp_email}>"
             msg["To"] = to_email
-            msg["Subject"] = "Reset Your Spond Password"
+            msg["Subject"] = "Reset Your Mukijo Password"
 
             text_body = (
-                f"Hello {user_name},\n\n"
-                f"We received a request to reset your password for your Spond account.\n\n"
-                f"Reset Link: {reset_url}\n\n"
-                f"This link is valid for 30 minutes. If you did not request a password reset, please ignore this email.\n\n"
-                f"Thank you,\nSpond Team"
+                f"Hey {user_name},\n\n"
+                f"We received a request to reset your password for your Mukijo account.\n\n"
+                f"Reset Password: {reset_url}\n\n"
+                f"This link expires in 30 minutes. If you did not request a password reset, you can safely ignore this email.\n\n"
+                f"Thank you,\nMukijo Team"
             )
 
             html_body = f"""<!DOCTYPE html>
@@ -208,36 +208,50 @@ class EmailService:
 <head>
   <meta charset="utf-8">
   <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #090d16; color: #f8fafc; margin: 0; padding: 40px 20px; }}
-    .container {{ max-width: 520px; margin: 0 auto; background-color: #131b2e; border-radius: 16px; border: 1px solid #1e293b; padding: 32px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); }}
-    .logo {{ font-size: 22px; font-weight: 800; color: #f43f5e; text-align: center; margin-bottom: 24px; letter-spacing: 1px; }}
-    .greeting {{ font-size: 19px; font-weight: 700; color: #ffffff; margin-bottom: 12px; }}
-    .text {{ font-size: 14px; line-height: 1.6; color: #94a3b8; margin-bottom: 24px; }}
-    .btn-wrap {{ text-align: center; margin: 28px 0; }}
-    .btn {{ display: inline-block; padding: 13px 32px; border-radius: 9999px; font-size: 15px; font-weight: 700; text-decoration: none; background: linear-gradient(135deg, #FF5E8A 0%, #FF3366 100%); color: #ffffff !important; box-shadow: 0 4px 14px rgba(255, 51, 102, 0.4); }}
-    .link-alt {{ font-size: 12px; color: #64748b; word-break: break-all; margin-top: 16px; }}
-    .footer {{ text-align: center; font-size: 12px; color: #64748b; margin-top: 24px; border-top: 1px solid #1e293b; padding-top: 16px; }}
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #140d10; color: #f8f4f0; margin: 0; padding: 40px 20px; }}
+    .container {{ max-width: 520px; margin: 0 auto; background-color: #1d1216; border-radius: 18px; border: 1px solid #332026; overflow: hidden; box-shadow: 0 14px 32px rgba(0,0,0,0.5); }}
+    .top-bar {{ height: 4px; background: linear-gradient(135deg, #ff5e8a 0%, #ffc3a0 100%); background-color: #ff5e8a; }}
+    .inner {{ padding: 32px; }}
+    .logo-wrap {{ text-align: center; margin-bottom: 24px; }}
+    .logo-badge {{ display: inline-block; width: 32px; height: 32px; line-height: 32px; border-radius: 9px; background: linear-gradient(135deg, #ff5e8a 0%, #ffc3a0 100%); background-color: #ff5e8a; color: #ffffff; font-size: 16px; font-weight: 800; vertical-align: middle; margin-right: 8px; }}
+    .logo {{ font-size: 22px; font-weight: 800; color: #f8f4f0; letter-spacing: -0.5px; vertical-align: middle; }}
+    .greeting {{ font-size: 20px; font-weight: 700; color: #f8f4f0; margin-bottom: 10px; }}
+    .text {{ font-size: 14px; line-height: 1.6; color: #b3a4a0; margin-bottom: 22px; }}
+    .info-box {{ background-color: #160e12; border-radius: 14px; padding: 16px 20px; border: 1px solid #332026; margin-bottom: 26px; }}
+    .info-title {{ font-size: 14px; font-weight: 700; color: #f8f4f0; margin-bottom: 4px; }}
+    .info-sub {{ font-size: 13px; color: #b3a4a0; line-height: 1.5; }}
+    .btn-wrap {{ text-align: center; margin-bottom: 24px; }}
+    .btn {{ display: inline-block; padding: 13px 32px; border-radius: 9999px; font-size: 14px; font-weight: 700; text-decoration: none; background-color: #ff3b72; background: linear-gradient(135deg, #ff5e8a 0%, #ffc3a0 100%); color: #ffffff !important; }}
+    .link-alt {{ font-size: 12px; color: #8c7a76; word-break: break-all; margin-top: 16px; line-height: 1.5; }}
+    .footer {{ text-align: center; font-size: 12px; color: #8c7a76; margin-top: 24px; border-top: 1px solid #332026; padding-top: 16px; line-height: 1.5; }}
   </style>
 </head>
 <body>
   <div class="container">
-    <div class="logo">SPOND</div>
-    <div class="greeting">Hello {user_name},</div>
-    <p class="text">
-      We received a request to reset your password for your Spond account. Click the button below to choose a new password.
-    </p>
-    <div class="btn-wrap">
-      <a href="{reset_url}" class="btn">Reset Password</a>
-    </div>
-    <p class="text">
-      This password reset link will expire in <strong>30 minutes</strong>.
-    </p>
-    <div class="link-alt">
-      Or copy and paste this URL into your browser:<br/>
-      <a href="{reset_url}" style="color: #FF5E8A;">{reset_url}</a>
-    </div>
-    <div class="footer">
-      If you did not request a password reset, you can safely ignore this email. Your password will not change until you access the link above and create a new one.
+    <div class="top-bar"></div>
+    <div class="inner">
+      <div class="logo-wrap">
+        <span class="logo-badge">&#9889;</span>
+        <span class="logo">Mukijo</span>
+      </div>
+      <div class="greeting">Hey {user_name}!</div>
+      <p class="text">
+        We received a request to reset the password for your <strong style="color: #f8f4f0;">Mukijo</strong> account. Click the button below to choose a new password.
+      </p>
+      <div class="btn-wrap">
+        <a href="{reset_url}" class="btn">Reset Password</a>
+      </div>
+      <div class="info-box">
+        <div class="info-title">Link expires in <span style="color: #ffc3a0;">30 minutes</span></div>
+        <div class="info-sub">For your security, this link can only be used once to set a new password.</div>
+      </div>
+      <div class="link-alt">
+        Button not working? Copy and paste this link into your browser:<br/>
+        <a href="{reset_url}" style="color: #ff5e8a;">{reset_url}</a>
+      </div>
+      <div class="footer">
+        If you did not request a password reset, you can safely ignore this email. Your password will remain unchanged.
+      </div>
     </div>
   </div>
 </body>

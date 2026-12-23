@@ -6,6 +6,7 @@ import { Card } from "@/components/shared/card";
 import { ROUTES } from "@/constants";
 import type { SportsVenue } from "@/types";
 import { cn } from "@/utils/cn";
+import { formatImageUrl } from "@/utils/helpers";
 
 export interface VenueCardProps {
   venue: SportsVenue;
@@ -21,9 +22,20 @@ export function VenueCard({ venue, className, href, onEdit }: VenueCardProps) {
       className={cn("flex h-full w-full max-w-[420px] flex-col p-5 animate-fade-in-up", className)}
     >
       <div className="flex items-start gap-4">
-        <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-brand-gradient-soft">
-          <Building2 className="h-7 w-7 text-accent" />
-        </span>
+        {venue.images?.[0] ? (
+          <span className="h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-border/60 bg-muted/20">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={formatImageUrl(venue.images[0])}
+              alt={venue.name}
+              className="h-full w-full object-cover"
+            />
+          </span>
+        ) : (
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-brand-gradient-soft">
+            <Building2 className="h-7 w-7 text-accent" />
+          </span>
+        )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <h3 className="truncate text-lg font-extrabold tracking-tight">

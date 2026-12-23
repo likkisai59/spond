@@ -35,9 +35,10 @@ import { fetchGroupsThunk } from "@/store/sports/groups-slice";
 import { venuesService } from "@/services/sports/venues.service";
 import { bookingsService } from "@/services/sports/bookings.service";
 import { formatDate } from "@/utils/date";
-import { formatCurrency } from "@/utils/helpers";
+import { formatCurrency, formatImageUrl } from "@/utils/helpers";
 import { ROUTES } from "@/constants";
 import { cn } from "@/utils/cn";
+import { VenueGallery } from "../components/venue-gallery";
 
 export function VenueDetailsPage() {
   const params = useParams<{ venueId: string }>();
@@ -270,9 +271,20 @@ export function VenueDetailsPage() {
       <Card className="animate-fade-in-up p-6 sm:p-8">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 items-start gap-4">
-            <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-brand-gradient-soft">
-              <Building2 className="h-8 w-8 text-accent" />
-            </span>
+            {venue.images?.[0] ? (
+              <span className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-border/60 bg-muted/20">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={formatImageUrl(venue.images[0])}
+                  alt={venue.name}
+                  className="h-full w-full object-cover"
+                />
+              </span>
+            ) : (
+              <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-brand-gradient-soft">
+                <Building2 className="h-8 w-8 text-accent" />
+              </span>
+            )}
             <div className="min-w-0">
               <h1 className="text-2xl font-extrabold tracking-tight lg:text-3xl">
                 {venue.name}
@@ -311,6 +323,12 @@ export function VenueDetailsPage() {
           </Button>
         </div>
       </Card>
+
+      <VenueGallery
+        venueName={venue.name}
+        images={venue.images}
+        className="mt-6"
+      />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">

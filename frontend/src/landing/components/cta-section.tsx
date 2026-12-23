@@ -30,7 +30,7 @@ export function CtaSection() {
               <Button
                 asChild
                 size="lg"
-                className="bg-white text-primary shadow-elevated transition-transform duration-300 hover:scale-105 hover:bg-white/90"
+                className="bg-white text-[#240000] shadow-elevated transition-transform duration-300 hover:scale-105 hover:bg-white/90"
               >
                 <Link href={ROUTES.REGISTER}>
                   Create free account

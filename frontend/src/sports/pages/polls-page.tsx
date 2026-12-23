@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Plus, Vote } from "lucide-react";
 import { useAuth } from "@/hooks";
@@ -17,7 +17,9 @@ import {
   selectAllGroups,
   selectClosedPolls,
 } from "@/store/sports/selectors";
+import { getUserRoleInGroup } from "../utils/permissions";
 import { PollCard } from "../components/poll-card";
+import { PollTrackerPanel } from "../components/poll-tracker-panel";
 import { ROUTES } from "@/constants";
 
 export function PollsPage() {
@@ -28,19 +30,41 @@ export function PollsPage() {
   const groups = useAppSelector(selectAllGroups);
   const groupNames = Object.fromEntries(groups.map((g) => [g.id, g.name]));
 
+  const isGlobalAdmin =
+    currentUser?.role === "admin" ||
+    currentUser?.role === "super_admin" ||
+    currentUser?.role === "sports_admin";
+
+  const canManageGroup = useCallback(
+    (groupId: string): boolean => {
+      if (!currentUser) return false;
+      if (isGlobalAdmin) return true;
+      const group = groups.find((g) => g.id === groupId);
+      if (!group) return false;
+      const groupRole = getUserRoleInGroup(group, currentUser);
+      return groupRole === "owner" || groupRole === "admin";
+    },
+    [currentUser, groups, isGlobalAdmin]
+  );
+
   const isClubAdmin = useMemo(() => {
     if (!currentUser) return false;
-    if (currentUser.role === "player") return false;
-    if (currentUser.role === "member" || currentUser.role === "admin" || currentUser.role === "super_admin" || currentUser.role === "sports_admin") return true;
-    const currentUserId = currentUser.id || (currentUser as any)._id;
-    return groups.some((g) => {
-      if (g.createdBy === currentUserId || g.created_by === currentUserId) return true;
-      const m = (g.members ?? []).find((member: any) =>
-        member.userId === currentUserId || member.user_id === currentUserId || member.id === currentUserId
-      );
-      return m && ["Owner", "Admin"].includes(m.role);
+    if (isGlobalAdmin) return true;
+    const managesAnyGroup = groups.some((g) => {
+      const groupRole = getUserRoleInGroup(g, currentUser);
+      return groupRole === "owner" || groupRole === "admin";
     });
-  }, [currentUser, groups]);
+    if (managesAnyGroup) return true;
+    return currentUser.role === "member" && groups.length === 0;
+  }, [currentUser, groups, isGlobalAdmin]);
+
+  const trackedPolls = useMemo(
+    () =>
+      [...activePolls, ...closedPolls].filter((poll) =>
+        canManageGroup(poll.groupId)
+      ),
+    [activePolls, closedPolls, canManageGroup]
+  );
 
   useEffect(() => {
     dispatch(fetchPollsThunk());
@@ -76,6 +100,11 @@ export function PollsPage() {
         <TabsList>
           <TabsTrigger value="active">Active ({activePolls.length})</TabsTrigger>
           <TabsTrigger value="closed">Closed ({closedPolls.length})</TabsTrigger>
+          {isClubAdmin ? (
+            <TabsTrigger value="tracking">
+              Poll Tracker ({trackedPolls.length})
+            </TabsTrigger>
+          ) : null}
         </TabsList>
 
         <TabsContent value="active" className="mt-6">
@@ -86,6 +115,7 @@ export function PollsPage() {
                   key={poll.id}
                   poll={poll}
                   groupName={groupNames[poll.groupId]}
+                  canManage={canManageGroup(poll.groupId)}
                 />
               ))}
             </div>
@@ -113,6 +143,7 @@ export function PollsPage() {
                   key={poll.id}
                   poll={poll}
                   groupName={groupNames[poll.groupId]}
+                  canManage={canManageGroup(poll.groupId)}
                 />
               ))}
             </div>
@@ -123,6 +154,12 @@ export function PollsPage() {
             />
           )}
         </TabsContent>
+
+        {isClubAdmin ? (
+          <TabsContent value="tracking" className="mt-6">
+            <PollTrackerPanel polls={trackedPolls} groupNames={groupNames} />
+          </TabsContent>
+        ) : null}
       </Tabs>
     </PageContainer>
   );

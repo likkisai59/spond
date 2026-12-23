@@ -1,9 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { BarChart3, CalendarClock, Trash2 } from "lucide-react";
 import { Card } from "@/components/shared/card";
 import { useAppDispatch } from "@/store/hooks";
-import { voteToggled, deletePollThunk } from "@/store/sports/polls-slice";
+import { deletePollThunk, votePollThunk, voteToggled } from "@/store/sports/polls-slice";
 import { notificationAdded } from "@/store/slices/notification-slice";
 import { isPollExpired } from "@/store/sports/selectors";
 import { StatusBadge } from "./status-badge";
@@ -14,14 +15,35 @@ import { cn } from "@/utils/cn";
 export interface PollCardProps {
   poll: SportsPoll;
   groupName?: string;
+  canManage?: boolean;
   className?: string;
 }
 
-export function PollCard({ poll, groupName, className }: PollCardProps) {
+export function PollCard({ poll, groupName, canManage = false, className }: PollCardProps) {
   const dispatch = useAppDispatch();
+  const [votingOptionId, setVotingOptionId] = useState<string | null>(null);
   const isClosed = poll.status === "Closed" || isPollExpired(poll.expiresAt);
   const totalVotes = poll.options.reduce((sum, o) => sum + o.votes, 0);
   const hasVoted = poll.votedOptionIds.length > 0;
+
+  const handleVote = async (optionId: string) => {
+    if (isClosed || votingOptionId) return;
+    setVotingOptionId(optionId);
+    try {
+      await dispatch(votePollThunk({ pollId: poll.id, optionId })).unwrap();
+      dispatch(
+        notificationAdded({
+          title: "Vote saved",
+          message: "Your selection has been updated.",
+          variant: "success",
+        })
+      );
+    } catch {
+      dispatch(voteToggled({ pollId: poll.id, optionId }));
+    } finally {
+      setVotingOptionId(null);
+    }
+  };
 
   const handleDeletePoll = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -39,11 +61,12 @@ export function PollCard({ poll, groupName, className }: PollCardProps) {
           variant: "success",
         })
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : "Failed to delete poll";
       dispatch(
         notificationAdded({
           title: "Error deleting poll",
-          message: error?.message || "Failed to delete poll",
+          message: msg,
           variant: "error",
         })
       );
@@ -68,14 +91,17 @@ export function PollCard({ poll, groupName, className }: PollCardProps) {
         </div>
         <div className="flex items-center gap-2">
           <StatusBadge status={isClosed ? "Closed" : "Active"} />
-          <button
-            type="button"
-            title="Delete poll"
-            onClick={handleDeletePoll}
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+          {canManage ? (
+            <button
+              type="button"
+              title="Delete poll"
+              aria-label="Delete poll"
+              onClick={handleDeletePoll}
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -89,10 +115,8 @@ export function PollCard({ poll, groupName, className }: PollCardProps) {
             <button
               key={option.id}
               type="button"
-              disabled={isClosed}
-              onClick={() =>
-                dispatch(voteToggled({ pollId: poll.id, optionId: option.id }))
-              }
+              disabled={isClosed || votingOptionId !== null}
+              onClick={() => handleVote(option.id)}
               className={cn(
                 "group relative w-full overflow-hidden rounded-xl border px-4 py-2.5 text-left transition-all",
                 voted

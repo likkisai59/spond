@@ -14,6 +14,14 @@ export const PaymentTrendChart = memo(function PaymentTrendChart({
   data,
   className,
 }: PaymentTrendChartProps) {
+  if (!data || data.length === 0) {
+    return (
+      <div className={cn("flex h-40 items-center justify-center rounded-xl border border-dashed border-border/70 text-sm text-muted-foreground", className)}>
+        No payment data recorded yet.
+      </div>
+    );
+  }
+
   const max = Math.max(...data.map((point) => point.collected + point.pending), 1);
 
   return (

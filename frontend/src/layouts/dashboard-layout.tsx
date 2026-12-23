@@ -7,6 +7,9 @@ import { usePathname } from "next/navigation";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { selectAllGroups, selectAllConversations, selectUnreadMessagesCount } from "@/store/sports/selectors";
 import { fetchGroupsThunk } from "@/store/sports/groups-slice";
+import { fetchEventsThunk } from "@/store/sports/events-slice";
+import { fetchPollsThunk } from "@/store/sports/polls-slice";
+import { fetchPaymentsThunk } from "@/store/sports/payments-slice";
 import { fetchConversations, markAsReadThunk, messageReceived } from "@/store/sports/messages-slice";
 import { fetchNotifications, notificationAdded } from "@/store/slices/notification-slice";
 import { canUserAccessFeatureInGroups } from "@/sports/utils/permissions";
@@ -67,6 +70,41 @@ export function DashboardLayout({
       dispatch(fetchGroupsThunk());
     }
   }, [dispatch, product]);
+
+  // Keep Sports data synced automatically on tab focus and every 5s when visible
+  React.useEffect(() => {
+    if (product !== "sports" || !accessToken) return;
+    let lastSync = Date.now();
+
+    const syncSportsData = (force = false) => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (!force && now - lastSync < 2000) return;
+      lastSync = now;
+      dispatch(fetchGroupsThunk());
+      dispatch(fetchEventsThunk());
+      dispatch(fetchPollsThunk());
+      dispatch(fetchPaymentsThunk());
+      dispatch(fetchNotifications());
+    };
+
+    const handleFocus = () => syncSportsData(false);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncSportsData(false);
+      }
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    const timer = window.setInterval(() => syncSportsData(true), 5000);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(timer);
+    };
+  }, [dispatch, product, accessToken]);
   
   React.useEffect(() => {
     if (accessToken) {

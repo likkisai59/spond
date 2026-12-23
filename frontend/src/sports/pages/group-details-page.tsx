@@ -403,72 +403,72 @@ export function GroupDetailsPage() {
             />
           )}
         </div>
-        <div className="flex flex-col gap-6 sm:flex-row sm:items-center">
-          <Avatar className="h-20 w-20 rounded-3xl">
-            {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-            <AvatarImage src={group.logoUrl || (group as any).logo || (group as any).logo_url} alt={group.name} />
-            <AvatarFallback className="rounded-3xl text-xl">
-              {getInitials(group.name)}
-            </AvatarFallback>
-          </Avatar>
-          <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-extrabold tracking-tight lg:text-3xl">
-              {group.name}
-            </h1>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-              <Badge variant="gradient">{group.category}</Badge>
-              <span className="inline-flex items-center gap-1.5">
-                <MapPin className="h-4 w-4 text-accent" />
-                {group.location}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Users className="h-4 w-4 text-accent" />
-                {group.memberCount} members
-              </span>
-              <span>· Since {formatDate(group.createdAt)}</span>
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center">
+          <div className="flex min-w-0 flex-1 flex-col gap-5 sm:flex-row sm:items-center">
+            <Avatar className="h-20 w-20 shrink-0 rounded-3xl">
+              {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+              <AvatarImage src={group.logoUrl || (group as any).logo || (group as any).logo_url} alt={group.name} />
+              <AvatarFallback className="rounded-3xl text-xl">
+                {getInitials(group.name)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-2xl font-extrabold tracking-tight lg:text-3xl">
+                {group.name}
+              </h1>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
+                <Badge variant="gradient">{group.category}</Badge>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <MapPin className="h-4 w-4 text-accent" />
+                  {group.location}
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <Users className="h-4 w-4 text-accent" />
+                  {group.memberCount} members
+                </span>
+                <span className="whitespace-nowrap">· Since {formatDate(group.createdAt)}</span>
+              </div>
+              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+                {group.description}
+              </p>
             </div>
-            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              {group.description}
-            </p>
           </div>
-          <div className="flex shrink-0 flex-col gap-2">
-            <div className="flex flex-col gap-2 sm:flex-row">
-              {canAccessChat && (
-                <Button asChild variant="outline">
-                  <Link href={`/sports/messages?conversationId=${groupId}`}>
-                    <MessageSquare className="mr-1.5 h-4 w-4 text-primary" />
-                    Team Chat
-                  </Link>
-                </Button>
-              )}
-              {isOwnerOrAdmin && (
-                <Button variant="outline" onClick={handleInvite}>
-                  <UserPlus />
-                  Invite
-                </Button>
-              )}
-              {isOwnerOrAdmin && canAccessEvents && (
-                <Button asChild variant="accent">
-                  <Link href={ROUTES.SPORTS_EVENTS_CREATE}>
-                    <CalendarDays />
-                    New event
-                  </Link>
-                </Button>
-              )}
-              {(group.is_pcma_enabled || (group as any)?.isPcmaEnabled) && (
-                <Button asChild variant="outline">
-                  <Link href={`/sports/groups/${groupId}/medical`}>
-                    <Activity className="mr-1.5 h-4 w-4 text-emerald-500" />
-                    Medical & PCMA
-                  </Link>
-                </Button>
-              )}
-            </div>
+
+          <div className="flex flex-wrap items-center gap-2 lg:max-w-[430px] lg:justify-end">
+            {canAccessChat && (
+              <Button asChild variant="outline">
+                <Link href={`/sports/messages?conversationId=${groupId}`}>
+                  <MessageSquare className="mr-1.5 h-4 w-4 text-primary" />
+                  Team Chat
+                </Link>
+              </Button>
+            )}
+            {isOwnerOrAdmin && (
+              <Button variant="outline" onClick={handleInvite}>
+                <UserPlus />
+                Invite
+              </Button>
+            )}
+            {isOwnerOrAdmin && canAccessEvents && (
+              <Button asChild variant="accent">
+                <Link href={ROUTES.SPORTS_EVENTS_CREATE}>
+                  <CalendarDays />
+                  New event
+                </Link>
+              </Button>
+            )}
+            {(group.is_pcma_enabled || (group as any)?.isPcmaEnabled) && (
+              <Button asChild variant="outline">
+                <Link href={`/sports/groups/${groupId}/medical`}>
+                  <Activity className="mr-1.5 h-4 w-4 text-emerald-500" />
+                  Medical & PCMA
+                </Link>
+              </Button>
+            )}
             {isOwnerOrAdmin && (
               <Button
                 variant="destructive"
                 onClick={handleDeleteGroup}
-                className="w-full sm:w-auto"
               >
                 <Trash2 />
                 Delete group
@@ -479,22 +479,22 @@ export function GroupDetailsPage() {
       </Card>
 
       <Tabs defaultValue="overview" className="mt-6">
-        <TabsList className="h-auto flex-wrap justify-start">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="members">Members</TabsTrigger>
-          <TabsTrigger value="events">Events</TabsTrigger>
-          <TabsTrigger value="polls">Polls</TabsTrigger>
-          <TabsTrigger value="files">Files</TabsTrigger>
-          <TabsTrigger value="payments">Payments</TabsTrigger>
-          <TabsTrigger value="posts">Posts</TabsTrigger>
+        <TabsList className="flex h-auto w-full flex-wrap items-center gap-1 sm:flex-nowrap">
+          <TabsTrigger value="overview" className="flex-1">Overview</TabsTrigger>
+          <TabsTrigger value="members" className="flex-1">Members</TabsTrigger>
+          <TabsTrigger value="events" className="flex-1">Events</TabsTrigger>
+          <TabsTrigger value="polls" className="flex-1">Polls</TabsTrigger>
+          <TabsTrigger value="files" className="flex-1">Files</TabsTrigger>
+          <TabsTrigger value="payments" className="flex-1">Payments</TabsTrigger>
+          <TabsTrigger value="posts" className="flex-1">Posts</TabsTrigger>
           {(group.is_pcma_enabled || (group as any)?.isPcmaEnabled) && (
-            <Button asChild variant="ghost" size="sm" className="h-9 px-3 text-sm font-medium">
+            <Button asChild variant="ghost" size="sm" className="h-9 flex-1 whitespace-nowrap px-3 text-sm font-medium">
               <Link href={`/sports/groups/${groupId}/medical`}>
                 Medical & PCMA
               </Link>
             </Button>
           )}
-          {isOwnerOrAdmin && <TabsTrigger value="settings">Settings</TabsTrigger>}
+          {isOwnerOrAdmin && <TabsTrigger value="settings" className="flex-1">Settings</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview" className="space-y-6">
@@ -882,22 +882,11 @@ export function GroupDetailsPage() {
         {isOwnerOrAdmin && (
           <TabsContent value="settings" className="space-y-6">
             <Card className="p-6">
-              <div className="flex flex-col gap-2 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className="text-lg font-bold tracking-tight">Role-Based Feature Permissions</h2>
-                  <p className="text-sm text-muted-foreground">
-                    Customize which group sections and features are accessible for each member role.
-                  </p>
-                </div>
-                <Button
-                  variant="accent"
-                  size="sm"
-                  onClick={handleSavePermissions}
-                  disabled={savingPermissions}
-                  className="self-start sm:self-auto"
-                >
-                  {savingPermissions ? "Saving..." : "Save Preferences"}
-                </Button>
+              <div className="border-b border-border pb-4">
+                <h2 className="text-lg font-bold tracking-tight">Role-Based Feature Permissions</h2>
+                <p className="text-sm text-muted-foreground">
+                  Customize which group sections and features are accessible for each member role.
+                </p>
               </div>
 
               {/* Role selection pills */}
@@ -957,6 +946,17 @@ export function GroupDetailsPage() {
                     </div>
                   );
                 })}
+              </div>
+
+              <div className="mt-6 flex justify-end border-t border-border pt-4">
+                <Button
+                  variant="accent"
+                  size="sm"
+                  onClick={handleSavePermissions}
+                  disabled={savingPermissions}
+                >
+                  {savingPermissions ? "Saving..." : "Save Preferences"}
+                </Button>
               </div>
             </Card>
 

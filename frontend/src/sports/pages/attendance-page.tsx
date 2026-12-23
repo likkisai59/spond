@@ -37,6 +37,34 @@ const RESPONSE_FILTERS: AttendanceResponse[] = [
   "Absent",
 ];
 
+function getEffectiveEventStatus(
+  event: { id: string; status: string; date: string; startTime?: string; endTime?: string },
+  recordedSet: Set<string>
+): string {
+  if (event.status === "Cancelled" || event.status === "Completed") {
+    return event.status;
+  }
+  if (recordedSet.has(event.id)) {
+    return "Completed";
+  }
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const eventDate = (event.date || "").slice(0, 10);
+  if (eventDate && eventDate < today) {
+    return "Completed";
+  }
+  if (eventDate && eventDate === today) {
+    const nowTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    if (event.endTime && nowTime >= event.endTime.slice(0, 5)) {
+      return "Completed";
+    }
+    if (event.startTime && nowTime >= event.startTime.slice(0, 5)) {
+      return "Ongoing";
+    }
+  }
+  return event.status;
+}
+
 export function AttendancePage() {
   const { user: currentUser } = useAuth();
   const dispatch = useAppDispatch();
@@ -218,6 +246,7 @@ export function AttendancePage() {
         await dispatch(markAttendanceThunk(recordsToSave)).unwrap();
         setSavedDbResponses((prev) => ({ ...prev, ...overrides }));
         setEventsWithSavedAttendance((prev) => new Set(prev).add(selectedEvent.id));
+        dispatch(fetchEventsThunk());
 
         const updatedHistoryItems = recordsToSave.map((r) => ({
           event_id: r.eventId,
@@ -369,6 +398,7 @@ export function AttendancePage() {
                   {sortedEvents.map((event) => {
                     const selected = event.id === selectedEventId;
                     const group = groups.find((g) => g.id === event.groupId);
+                    const effectiveStatus = getEffectiveEventStatus(event, eventsWithSavedAttendance);
                     return (
                       <button
                         key={event.id}
@@ -386,7 +416,7 @@ export function AttendancePage() {
                           <p className="min-w-0 truncate text-sm font-bold">
                             {event.name}
                           </p>
-                          <StatusBadge status={event.status} />
+                          <StatusBadge status={effectiveStatus} />
                         </div>
                         <p className="mt-1 truncate text-xs text-muted-foreground">
                           {group?.name ?? "—"} · {formatDate(event.date)}
@@ -405,7 +435,7 @@ export function AttendancePage() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <Badge variant="secondary">{selectedEvent.type}</Badge>
-                            <StatusBadge status={selectedEvent.status} />
+                            <StatusBadge status={getEffectiveEventStatus(selectedEvent, eventsWithSavedAttendance)} />
                           </div>
                           <h2 className="mt-1.5 text-lg font-extrabold tracking-tight">
                             {selectedEvent.name}

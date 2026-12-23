@@ -34,8 +34,6 @@ import {
 import {
   type AttendanceTrendPoint,
   type PaymentTrendPoint,
-  MOCK_ATTENDANCE_TREND,
-  MOCK_PAYMENT_TREND,
 } from "@/data";
 import {
   AttendanceChart,
@@ -72,8 +70,8 @@ export function SportsDashboardPage() {
     paymentsDue: 0,
     unreadMessages: 0,
   });
-  const [attendanceTrend, setAttendanceTrend] = useState<AttendanceTrendPoint[]>(MOCK_ATTENDANCE_TREND);
-  const [paymentTrend, setPaymentTrend] = useState<PaymentTrendPoint[]>(MOCK_PAYMENT_TREND);
+  const [attendanceTrend, setAttendanceTrend] = useState<AttendanceTrendPoint[]>([]);
+  const [paymentTrend, setPaymentTrend] = useState<PaymentTrendPoint[]>([]);
 
   useEffect(() => {
     if (user?.role === "client") {
@@ -100,7 +98,12 @@ export function SportsDashboardPage() {
       router.replace(ROUTES.SPORTS_GROUPS);
       return;
     }
-    const fetchStats = async () => {
+    let lastFetch = 0;
+    const fetchStats = async (force = false) => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (!force && now - lastFetch < 2000) return;
+      lastFetch = now;
       try {
         const response = await apiClient.get("/api/v1/sports/dashboard");
         const data = response?.data?.overview || response?.data || {};
@@ -117,11 +120,25 @@ export function SportsDashboardPage() {
         if (data.paymentTrend && Array.isArray(data.paymentTrend) && data.paymentTrend.length > 0) {
           setPaymentTrend(data.paymentTrend);
         }
-      } catch (_error) {
+      } catch {
         // Silently fallback to defaults on sports dashboard
       }
     };
-    fetchStats();
+    fetchStats(true);
+
+    const handleFocus = () => fetchStats(false);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") fetchStats(false);
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    const timer = window.setInterval(() => fetchStats(true), 5000);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(timer);
+    };
   }, [user, router]);
 
   const groups = useAppSelector(selectAllGroups);
@@ -236,7 +253,7 @@ export function SportsDashboardPage() {
             Attendance trend
           </h2>
           <p className="text-sm text-muted-foreground">
-            Turnout across your groups, last 8 weeks.
+            Saved attendance across your groups by date.
           </p>
           <AttendanceChart data={attendanceTrend} className="mt-5" />
         </Card>
@@ -245,7 +262,7 @@ export function SportsDashboardPage() {
             Payment collection trend
           </h2>
           <p className="text-sm text-muted-foreground">
-            Collected vs pending amounts, last 6 months.
+            Month-wise collected vs pending amounts, last 6 months.
           </p>
           <PaymentTrendChart data={paymentTrend} className="mt-5" />
         </Card>

@@ -10,7 +10,7 @@ export interface AuthLayoutProps {
 export function AuthLayout({ children }: AuthLayoutProps) {
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
-      <div className="relative hidden flex-col justify-between overflow-hidden bg-primary p-10 lg:flex">
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-[#240000] p-10 text-white lg:flex">
         <div className="absolute -left-24 -top-24 h-96 w-96 rounded-full bg-brand-gradient opacity-30 blur-3xl" />
         <div className="absolute -bottom-32 -right-16 h-96 w-96 rounded-full bg-brand-gradient opacity-20 blur-3xl" />
 
@@ -22,7 +22,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             <br />
             <span className="text-brand-gradient">Two products.</span>
           </h2>
-          <p className="text-base leading-relaxed text-black">
+          <p className="text-base leading-relaxed text-white/75">
             Manage your sports organization and grow your band career — all from
             a single, unified account.
           </p>

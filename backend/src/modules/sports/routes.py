@@ -370,8 +370,8 @@ async def list_polls(group_id: str = None, user: dict = Depends(get_current_user
     return {"status": "success", "data": {"items": polls}}
 
 @router.get("/polls/{id}")
-async def get_poll(id: str, _: dict = Depends(get_current_user)) -> dict:
-    poll = await service.get_poll(id)
+async def get_poll(id: str, user: dict = Depends(get_current_user)) -> dict:
+    poll = await service.get_poll(id, user_id=user["id"])
     return {"status": "success", "data": poll}
 
 @router.post("/polls/{id}/vote")
@@ -380,8 +380,8 @@ async def vote_poll(id: str, data: PollVoteRequest, user: dict = Depends(get_cur
     return {"status": "success", "data": poll}
 
 @router.delete("/polls/{id}")
-async def delete_poll(id: str, _: dict = Depends(get_current_user)) -> dict:
-    await service.delete_poll(id)
+async def delete_poll(id: str, user: dict = Depends(get_current_user)) -> dict:
+    await service.delete_poll(id, user_id=user["id"])
     return {"status": "success"}
 
 # --- PCMA (Pre-Competition Medical Assessment) ---

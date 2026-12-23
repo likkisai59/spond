@@ -2,6 +2,7 @@ import json
 import datetime
 from src.database.redis import RedisClient
 from src.repositories.analytics import PlayerStatsRepository
+from src.repositories.sports import PaymentRequestRepository
 from src.repositories import (
     GroupRepository,
     GroupMemberRepository,
@@ -23,6 +24,7 @@ class AnalyticsService:
         self.rsvps = RsvpRepository()
         self.attendance = AttendanceRepository()
         self.payments = PaymentRepository()
+        self.payment_requests = PaymentRequestRepository()
         self.matches = MatchRepository()
 
     async def _cache_get(self, key: str):
@@ -143,33 +145,81 @@ class AnalyticsService:
             return round(result[0]["avg_attendance"], 2)
         return 0.0
 
+    @staticmethod
+    def _parse_date_only(value) -> datetime.date | None:
+        if value is None:
+            return None
+        if isinstance(value, datetime.datetime):
+            return value.date()
+        if isinstance(value, datetime.date):
+            return value
+        raw = str(value).strip()
+        if not raw:
+            return None
+        try:
+            return datetime.date.fromisoformat(raw[:10])
+        except ValueError:
+            return None
+
     async def _calculate_attendance_trend(self, group_ids: list | None = None) -> list[dict]:
-        query: dict = {}
+        event_query: dict = {}
         if group_ids:
-            query["group_id"] = {"$in": group_ids}
+            str_ids = [str(gid) for gid in group_ids]
+            event_query["group_id"] = {"$in": list(set(list(group_ids) + str_ids))}
+        elif group_ids is not None:
+            return []
 
-        events = await self.events.find_many(query, sort=[("date", -1), ("created_at", -1)], limit=8)
-        events = list(reversed(events))
+        events = await self.events.find_many(event_query)
+        event_by_id = {str(e["id"]): e for e in events if "id" in e}
 
-        trend = []
-        for idx in range(8):
-            label = f"Wk {idx + 1}"
-            if idx < len(events):
-                event = events[idx]
-                eid = str(event.get("id", ""))
-                going = await self.attendance.collection.count_documents({"event_id": eid, "attendance_status": "Going"})
-                maybe = await self.rsvps.collection.count_documents({"event_id": eid, "status": "Maybe"})
-                att = event.get("attendance", {})
-                going = going or att.get("going", 0)
-                maybe = maybe or att.get("maybe", 0)
-                trend.append({"label": label, "going": int(going), "maybe": int(maybe)})
-            else:
-                trend.append({"label": label, "going": 0, "maybe": 0})
+        att_query: dict = {}
+        if group_ids is not None:
+            if not event_by_id:
+                return []
+            att_query["event_id"] = {"$in": list(event_by_id.keys())}
+
+        records = await self.attendance.find_many(att_query)
+        by_date: dict[str, dict[str, int]] = {}
+
+        for rec in records:
+            eid = str(rec.get("event_id") or "")
+            event = event_by_id.get(eid)
+            att_date = (
+                self._parse_date_only(event.get("date") if event else None)
+                or self._parse_date_only(rec.get("marked_at"))
+                or self._parse_date_only(rec.get("updated_at"))
+                or self._parse_date_only(rec.get("created_at"))
+            )
+            if att_date is None:
+                continue
+
+            date_key = att_date.isoformat()
+            bucket = by_date.setdefault(date_key, {"going": 0, "maybe": 0})
+            status = str(rec.get("attendance_status") or "").strip().lower()
+            if status in ("present", "going"):
+                bucket["going"] += 1
+            elif status in ("absent", "maybe", "late", "not going"):
+                bucket["maybe"] += 1
+
+        sorted_dates = sorted(by_date.keys())[-8:]
+        trend: list[dict] = []
+        for date_key in sorted_dates:
+            dt = datetime.date.fromisoformat(date_key)
+            label = f"{dt.day} {dt.strftime('%b')}"
+            counts = by_date[date_key]
+            trend.append({
+                "label": label,
+                "date": date_key,
+                "going": counts["going"],
+                "maybe": counts["maybe"],
+            })
         return trend
 
     async def _calculate_payment_trend(self, group_ids: list | None = None) -> list[dict]:
         now = datetime.datetime.now(datetime.timezone.utc)
-        months = []
+        months: list[tuple[str, int, int]] = []
+        month_totals: dict[tuple[int, int], dict[str, float]] = {}
+
         for i in range(5, -1, -1):
             m = now.month - i
             y = now.year
@@ -178,42 +228,72 @@ class AnalyticsService:
                 y -= 1
             month_date = datetime.date(y, m, 1)
             months.append((month_date.strftime("%b"), y, m))
+            month_totals[(y, m)] = {"collected": 0.0, "pending": 0.0}
 
-        trend = []
-        for label, year, month in months:
-            start_date = datetime.datetime(year, month, 1, tzinfo=datetime.timezone.utc)
-            if month == 12:
-                end_date = datetime.datetime(year + 1, 1, 1, tzinfo=datetime.timezone.utc)
-            else:
-                end_date = datetime.datetime(year, month + 1, 1, tzinfo=datetime.timezone.utc)
+        if group_ids is not None and not group_ids:
+            return [{"label": label, "collected": 0.0, "pending": 0.0} for label, _, _ in months]
 
-            match_filter: dict = {
-                "$or": [
-                    {"created_at": {"$gte": start_date, "$lt": end_date}},
-                    {"created_at": {"$gte": start_date.isoformat(), "$lt": end_date.isoformat()}}
-                ]
+        req_query: dict = {}
+        if group_ids:
+            str_ids = [str(gid) for gid in group_ids]
+            req_query["group_id"] = {"$in": list(set(list(group_ids) + str_ids))}
+
+        requests_list = await self.payment_requests.find_many(req_query)
+        for req in requests_list:
+            amount = float(req.get("amount") or 0.0)
+            if amount <= 0:
+                continue
+            status = str(req.get("status") or "Pending").strip().lower()
+            paid_ids = req.get("paid_member_ids") or []
+            paid_count = max(int(req.get("paid_count") or 0), len(paid_ids))
+            if status == "paid" and paid_count == 0:
+                paid_count = 1
+            total_members = max(int(req.get("total_members") or 1), paid_count, 1)
+
+            collected_amt = amount * paid_count
+            pending_amt = 0.0 if status == "paid" else amount * max(total_members - paid_count, 0)
+
+            if collected_amt > 0:
+                col_dt = (
+                    self._parse_date_only(req.get("updated_at"))
+                    or self._parse_date_only(req.get("created_at"))
+                    or self._parse_date_only(req.get("due_date"))
+                )
+                if col_dt and (col_dt.year, col_dt.month) in month_totals:
+                    month_totals[(col_dt.year, col_dt.month)]["collected"] += collected_amt
+
+            if pending_amt > 0:
+                pend_dt = (
+                    self._parse_date_only(req.get("due_date"))
+                    or self._parse_date_only(req.get("created_at"))
+                )
+                if pend_dt and (pend_dt.year, pend_dt.month) in month_totals:
+                    month_totals[(pend_dt.year, pend_dt.month)]["pending"] += pending_amt
+
+        # Also include direct sports payments in payments collection when present
+        pay_query: dict = {}
+        if group_ids:
+            str_ids = [str(gid) for gid in group_ids]
+            pay_query["group_id"] = {"$in": list(set(list(group_ids) + str_ids))}
+        direct_payments = await self.payments.find_many(pay_query)
+        for p in direct_payments:
+            amount = float(p.get("amount") or 0.0)
+            if amount <= 0:
+                continue
+            p_dt = self._parse_date_only(p.get("created_at"))
+            if not p_dt or (p_dt.year, p_dt.month) not in month_totals:
+                continue
+            p_status = str(p.get("payment_status") or "").strip().upper()
+            if p_status == "COMPLETED":
+                month_totals[(p_dt.year, p_dt.month)]["collected"] += amount
+            elif p_status == "PENDING":
+                month_totals[(p_dt.year, p_dt.month)]["pending"] += amount
+
+        return [
+            {
+                "label": label,
+                "collected": float(month_totals[(year, month)]["collected"]),
+                "pending": float(month_totals[(year, month)]["pending"]),
             }
-            if group_ids:
-                match_filter["group_id"] = {"$in": group_ids}
-
-            collected_pipe = [
-                {"$match": {**match_filter, "payment_status": "COMPLETED"}},
-                {"$group": {"_id": None, "total": {"$sum": "$amount"}}}
-            ]
-            pending_pipe = [
-                {"$match": {**match_filter, "payment_status": {"$in": ["PENDING", "Pending"]}}},
-                {"$group": {"_id": None, "total": {"$sum": "$amount"}}}
-            ]
-
-            try:
-                col_res = await self.payments.collection.aggregate(collected_pipe).to_list(1)
-                pend_res = await self.payments.collection.aggregate(pending_pipe).to_list(1)
-                collected = col_res[0]["total"] if col_res else 0.0
-                pending = pend_res[0]["total"] if pend_res else 0.0
-            except Exception:
-                collected = 0.0
-                pending = 0.0
-
-            trend.append({"label": label, "collected": float(collected), "pending": float(pending)})
-
-        return trend
+            for label, year, month in months
+        ]

@@ -46,6 +46,17 @@ class SportsService:
         self.pcma_records = PCMARecordRepository()
         self.email_service = EmailService()
 
+    async def _invalidate_dashboard_cache(self, *user_ids: str | None) -> None:
+        try:
+            redis = RedisClient.get_client()
+            keys = ["analytics:sports:dashboard:overview"]
+            for uid in user_ids:
+                if uid:
+                    keys.append(f"analytics:sports:dashboard:overview:{uid}")
+            await redis.delete(*keys)
+        except Exception:
+            pass
+
     async def create_group(self, user_id: str, data: GroupCreateRequest) -> dict:
         creator_user = await self.users.find_by_id(user_id)
         if creator_user and creator_user.get("role") == "player":
@@ -550,19 +561,54 @@ class SportsService:
 
         return await self.get_event(created["id"])
 
-    async def get_event(self, event_id: str) -> dict:
-        event = await self.events.find_by_id(event_id)
-        if not event:
-            raise NotFoundError("Event not found")
-        # Calc attendance summary
-        going = await self.attendance.collection.count_documents({"event_id": event_id, "attendance_status": "Going"})
+    @staticmethod
+    def _resolve_event_status(event: dict, recorded_attendance_count: int = 0) -> str:
+        raw_status = str(event.get("status") or "Upcoming").strip()
+        if raw_status in ("Cancelled", "Completed"):
+            return raw_status
+        if recorded_attendance_count > 0:
+            return "Completed"
+
+        date_str = str(event.get("date") or "").strip()[:10]
+        if not date_str:
+            return raw_status
+
+        now = datetime.now()
+        today_str = now.strftime("%Y-%m-%d")
+        if date_str < today_str:
+            return "Completed"
+        if date_str > today_str:
+            return raw_status
+
+        now_time = now.strftime("%H:%M")
+        end_time = str(event.get("end_time") or "").strip()[:5]
+        start_time = str(event.get("start_time") or "").strip()[:5]
+        if end_time and now_time >= end_time:
+            return "Completed"
+        if start_time and now_time >= start_time:
+            return "Ongoing"
+        return raw_status
+
+    async def _enrich_event(self, event: dict) -> dict:
+        event_id = str(event["id"])
+        going = await self.attendance.collection.count_documents({
+            "event_id": event_id,
+            "attendance_status": {"$in": ["Going", "Present"]},
+        })
+        total_marked = await self.attendance.collection.count_documents({"event_id": event_id})
         maybe = await self.rsvps.collection.count_documents({"event_id": event_id, "status": "Maybe"})
         event.setdefault("name", event.get("title", "Event"))
         event.setdefault("title", event.get("name", "Event"))
         event.setdefault("type", event.get("event_type", "Training"))
-        event.setdefault("status", "Upcoming")
+        event["status"] = self._resolve_event_status(event, total_marked)
         event["attendance"] = {"going": going, "maybe": maybe, "not_responded": 0}
         return event
+
+    async def get_event(self, event_id: str) -> dict:
+        event = await self.events.find_by_id(event_id)
+        if not event:
+            raise NotFoundError("Event not found")
+        return await self._enrich_event(event)
         
     async def list_events(self, group_id: str = None, user_id: str = None) -> list[dict]:
         query = {}
@@ -578,15 +624,7 @@ class SportsService:
                 ]
             }
         events = await self.events.find_many(query, sort=[("date", 1), ("created_at", -1)])
-        for event in events:
-            going = await self.attendance.collection.count_documents({"event_id": event["id"], "attendance_status": "Going"})
-            maybe = await self.rsvps.collection.count_documents({"event_id": event["id"], "status": "Maybe"})
-            event.setdefault("name", event.get("title", "Event"))
-            event.setdefault("title", event.get("name", "Event"))
-            event.setdefault("type", event.get("event_type", "Training"))
-            event.setdefault("status", "Upcoming")
-            event["attendance"] = {"going": going, "maybe": maybe, "not_responded": 0}
-        return events
+        return [await self._enrich_event(event) for event in events]
 
     async def update_event(self, event_id: str, data: EventUpdateRequest, user_id: str = None) -> dict:
         event = await self.events.find_by_id(event_id)
@@ -646,6 +684,7 @@ class SportsService:
             }},
             upsert=True
         )
+        await self._invalidate_dashboard_cache(marked_by, data.user_id)
         return await self.attendance.find_one({"event_id": data.event_id, "user_id": data.user_id})
 
     async def get_attendance(self, event_id: str) -> list[dict]:
@@ -919,6 +958,7 @@ class SportsService:
             "updated_at": utc_now(),
         })
         created = await self.payment_requests.insert(doc)
+        await self._invalidate_dashboard_cache(user_id)
         return await self.get_payment_request(created["id"])
 
     async def list_payment_requests(self, group_id: str = None, user_id: str = None) -> list[dict]:
@@ -961,6 +1001,7 @@ class SportsService:
         if not updated:
             raise NotFoundError("Payment request not found")
         updated["has_paid"] = True
+        await self._invalidate_dashboard_cache(user_id, updated.get("created_by"))
         return updated
 
     async def update_payment_request_status(self, request_id: str, status: str = "Paid", user_id: str = None) -> dict:
@@ -973,6 +1014,7 @@ class SportsService:
         })
         if not updated:
             raise NotFoundError("Payment request not found")
+        await self._invalidate_dashboard_cache(user_id, updated.get("created_by"))
         return updated
 
     # --- Polls ---
@@ -985,7 +1027,7 @@ class SportsService:
             labels = [opt if isinstance(opt, str) else opt.get("label", "") for opt in data.options]
         
         creator = await self.users.find_by_id(user_id)
-        created_by_name = creator.get("name", "You") if creator else "You"
+        created_by_name = (creator.get("full_name") or creator.get("name") or "You") if creator else "You"
 
         poll_doc = {
             "group_id": data.group_id,
@@ -996,11 +1038,92 @@ class SportsService:
             "created_by": created_by_name,
             "user_id": user_id,
             "voted_option_ids": [],
+            "user_votes": {},
             "options": [{"id": uuid.uuid4().hex[:6], "label": label, "votes": 0} for label in labels],
             "created_at": utc_now(),
             "updated_at": utc_now(),
         }
-        return await self.polls.insert(poll_doc)
+        created = await self.polls.insert(poll_doc)
+        return await self._enrich_poll_for_user(created, user_id)
+
+    async def _enrich_poll_for_user(self, poll: dict, user_id: str | None = None) -> dict:
+        enriched = dict(poll)
+        user_votes: dict[str, list[str]] = dict(enriched.get("user_votes") or {})
+        if user_id:
+            if user_votes or "user_votes" in enriched:
+                enriched["voted_option_ids"] = list(user_votes.get(user_id, []))
+        enriched.pop("user_votes", None)
+
+        is_admin = bool(user_id and await self.check_is_group_admin_or_owner(enriched.get("group_id", ""), user_id))
+        if not is_admin:
+            return enriched
+
+        group_id = enriched.get("group_id", "")
+        group_members = await self.members.find_many({"group_id": group_id})
+        member_by_uid: dict[str, dict] = {}
+        for m in group_members:
+            uid = str(m.get("user_id") or "")
+            if uid and not uid.startswith("guest_"):
+                member_by_uid[uid] = m
+
+        user_cache: dict[str, dict] = {}
+        for uid in user_votes.keys():
+            if uid not in user_cache:
+                u = await self.users.find_by_id(uid)
+                if u:
+                    user_cache[uid] = u
+
+        options = enriched.get("options", [])
+        total_votes = sum(opt.get("votes", 0) for opt in options)
+        option_label_map = {opt["id"]: opt.get("label", "") for opt in options}
+
+        voters: list[dict] = []
+        voters_by_option: dict[str, list[dict]] = {opt["id"]: [] for opt in options}
+
+        for uid, opt_ids in user_votes.items():
+            if not opt_ids:
+                continue
+            u = user_cache.get(uid)
+            m = member_by_uid.get(uid)
+            voter_name = (
+                (u.get("full_name") or u.get("name")) if u else None
+            ) or (m.get("name") if m else None) or "Member"
+            voter_email = (u.get("email") if u else None) or (m.get("email") if m else None) or ""
+            voter_summary = {
+                "user_id": uid,
+                "name": voter_name,
+                "email": voter_email,
+                "option_ids": list(opt_ids),
+                "option_labels": [option_label_map.get(oid, oid) for oid in opt_ids],
+            }
+            voters.append(voter_summary)
+            for oid in opt_ids:
+                if oid in voters_by_option:
+                    voters_by_option[oid].append({
+                        "user_id": uid,
+                        "name": voter_name,
+                        "email": voter_email,
+                    })
+
+        total_voters = len(voters)
+        total_members = len(group_members)
+        participation_percent = round((total_voters / total_members) * 100) if total_members > 0 else 0
+
+        enriched["total_members"] = total_members
+        enriched["total_voters"] = total_voters
+        enriched["participation_percent"] = participation_percent
+        enriched["voters"] = voters
+        enriched["option_breakdown"] = [
+            {
+                "option_id": opt["id"],
+                "label": opt.get("label", ""),
+                "votes": opt.get("votes", 0),
+                "percent": round((opt.get("votes", 0) / total_votes) * 100) if total_votes > 0 else 0,
+                "voters": voters_by_option.get(opt["id"], []),
+            }
+            for opt in options
+        ]
+        return enriched
 
     async def list_polls(self, group_id: str | None = None, user_id: str | None = None) -> list[dict]:
         query = {}
@@ -1022,21 +1145,25 @@ class SportsService:
             }
         else:
             return []
-        return await self.polls.find_many(query, sort=[("created_at", -1)])
+        polls = await self.polls.find_many(query, sort=[("created_at", -1)])
+        return [await self._enrich_poll_for_user(p, user_id) for p in polls]
 
-    async def get_poll(self, poll_id: str) -> dict:
+    async def get_poll(self, poll_id: str, user_id: str | None = None) -> dict:
         poll = await self.polls.find_by_id(poll_id)
         if not poll:
             raise NotFoundError("Poll not found")
-        return poll
+        return await self._enrich_poll_for_user(poll, user_id)
 
     async def vote_poll(self, poll_id: str, user_id: str, option_id: str) -> dict:
-        poll = await self.get_poll(poll_id)
+        poll = await self.polls.find_by_id(poll_id)
+        if not poll:
+            raise NotFoundError("Poll not found")
         if poll.get("status") != "Active":
             raise AppException(400, "Poll is closed")
 
         options = poll.get("options", [])
-        voted_ids = list(poll.get("voted_option_ids", []))
+        user_votes: dict[str, list[str]] = dict(poll.get("user_votes") or {})
+        voted_ids = list(user_votes.get(user_id, []))
         is_multiple = poll.get("multiple_choice", False)
 
         if is_multiple:
@@ -1062,14 +1189,25 @@ class SportsService:
                         voted_ids.append(option_id)
                         break
 
+        if voted_ids:
+            user_votes[user_id] = voted_ids
+        else:
+            user_votes.pop(user_id, None)
+
         updated = await self.polls.update_by_id(poll_id, {
             "options": options,
+            "user_votes": user_votes,
             "voted_option_ids": voted_ids,
             "updated_at": utc_now(),
         })
-        return updated or poll
+        return await self._enrich_poll_for_user(updated or poll, user_id)
 
-    async def delete_poll(self, poll_id: str) -> None:
+    async def delete_poll(self, poll_id: str, user_id: str | None = None) -> None:
+        poll = await self.polls.find_by_id(poll_id)
+        if not poll:
+            raise NotFoundError("Poll not found")
+        if user_id and not await self.check_is_group_admin_or_owner(poll.get("group_id", ""), user_id):
+            raise AppException(403, "Only club admins can delete polls")
         deleted = await self.polls.delete_by_id(poll_id)
         if not deleted:
             raise NotFoundError("Poll not found")

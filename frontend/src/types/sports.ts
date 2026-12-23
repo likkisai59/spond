@@ -203,6 +203,22 @@ export interface PollOption {
   votes: number;
 }
 
+export interface PollVoterInfo {
+  userId: string;
+  name: string;
+  email?: string;
+  optionIds?: string[];
+  optionLabels?: string[];
+}
+
+export interface PollOptionBreakdown {
+  optionId: string;
+  label: string;
+  votes: number;
+  percent: number;
+  voters: PollVoterInfo[];
+}
+
 export const POLL_STATUSES = ["Active", "Closed"] as const;
 export type PollStatus = (typeof POLL_STATUSES)[number];
 
@@ -215,6 +231,11 @@ export interface SportsPoll extends BaseEntity {
   status: PollStatus;
   createdBy: string;
   votedOptionIds: string[];
+  totalMembers?: number;
+  totalVoters?: number;
+  participationPercent?: number;
+  voters?: PollVoterInfo[];
+  optionBreakdown?: PollOptionBreakdown[];
 }
 
 export const PAYMENT_STATUSES = ["Paid", "Pending", "Overdue"] as const;

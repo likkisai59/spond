@@ -14,6 +14,7 @@ from src.repositories.sports import (
 from src.repositories import UserRepository
 from src.exceptions.handlers import NotFoundError, AppException
 from src.services.email_service import EmailService
+from src.services.notification_service import NotificationService
 from src.schemas.sports import (
     GroupCreateRequest, GroupUpdateRequest,
     AddMemberRequest, UpdateMemberRoleRequest,
@@ -45,6 +46,7 @@ class SportsService:
         self.polls = PollRepository()
         self.pcma_records = PCMARecordRepository()
         self.email_service = EmailService()
+        self.notifications = NotificationService()
 
     async def _invalidate_dashboard_cache(self, *user_ids: str | None) -> None:
         try:
@@ -56,6 +58,188 @@ class SportsService:
             await redis.delete(*keys)
         except Exception:
             pass
+
+    @staticmethod
+    def _is_active_member(member: dict) -> bool:
+        return (member.get("status") or "Active") in ("Active", "Confirmed")
+
+    async def _resolve_user_name(self, user_id: str | None, fallback: str = "A user") -> str:
+        if not user_id or str(user_id).startswith("guest_"):
+            return fallback
+        try:
+            user = await self.users.find_by_id(str(user_id))
+            if user:
+                return user.get("full_name") or user.get("name") or user.get("email") or fallback
+        except Exception:
+            pass
+        return fallback
+
+    async def _resolve_member_user_id(self, member: dict | None) -> str | None:
+        if not member:
+            return None
+        uid = member.get("user_id")
+        if uid and not str(uid).startswith("guest_"):
+            return str(uid)
+        email = member.get("email")
+        if email:
+            try:
+                user_doc = await self.users.find_active_by_email(email)
+                if user_doc and user_doc.get("id"):
+                    return str(user_doc["id"])
+            except Exception:
+                pass
+        return None
+
+    async def _get_group_admin_ids(self, group_id: str, group: dict | None = None) -> set[str]:
+        admin_ids: set[str] = set()
+        if not group_id:
+            return admin_ids
+        try:
+            grp = group or await self.groups.find_by_id(group_id)
+            if grp:
+                created_by = grp.get("created_by") or grp.get("createdBy")
+                if created_by and not str(created_by).startswith("guest_"):
+                    admin_ids.add(str(created_by))
+        except Exception:
+            pass
+        try:
+            members = await self.members.find_many({"group_id": group_id})
+            for m in members:
+                if not self._is_active_member(m):
+                    continue
+                if str(m.get("role") or "").lower() in ("owner", "admin"):
+                    uid = await self._resolve_member_user_id(m)
+                    if uid:
+                        admin_ids.add(uid)
+        except Exception:
+            pass
+        return admin_ids
+
+    async def _get_group_member_user_ids(
+        self, group_id: str, group: dict | None = None, include_admins: bool = True
+    ) -> set[str]:
+        member_ids: set[str] = set()
+        if not group_id:
+            return member_ids
+        if include_admins:
+            try:
+                grp = group or await self.groups.find_by_id(group_id)
+                if grp:
+                    created_by = grp.get("created_by") or grp.get("createdBy")
+                    if created_by and not str(created_by).startswith("guest_"):
+                        member_ids.add(str(created_by))
+            except Exception:
+                pass
+        try:
+            members = await self.members.find_many({"group_id": group_id})
+            for m in members:
+                if not self._is_active_member(m):
+                    continue
+                if not include_admins and str(m.get("role") or "").lower() in ("owner", "admin"):
+                    continue
+                uid = await self._resolve_member_user_id(m)
+                if uid:
+                    member_ids.add(uid)
+        except Exception:
+            pass
+        return member_ids
+
+    async def _notify_user(
+        self,
+        user_id: str | None,
+        title: str,
+        message: str,
+        notification_type: str,
+        module: str = "sports",
+    ) -> bool:
+        if not user_id or str(user_id).startswith("guest_"):
+            return False
+        try:
+            result = await self.notifications.create_notification(
+                user_id=str(user_id),
+                title=title,
+                message=message,
+                notification_type=notification_type,
+                module=module,
+            )
+            return isinstance(result, dict) and result.get("status") != "skipped"
+        except Exception as exc:
+            logger.warning(f"Failed to send notification ({notification_type}) to {user_id}: {exc}")
+            return False
+
+    async def _notify_users(
+        self,
+        user_ids,
+        title: str,
+        message: str,
+        notification_type: str,
+        exclude_user_id: str | None = None,
+        module: str = "sports",
+    ) -> int:
+        sent = 0
+        seen: set[str] = set()
+        exclude_str = str(exclude_user_id) if exclude_user_id else None
+        for uid in user_ids:
+            if not uid:
+                continue
+            uid_str = str(uid)
+            if uid_str in seen or uid_str.startswith("guest_") or (exclude_str and uid_str == exclude_str):
+                continue
+            seen.add(uid_str)
+            if await self._notify_user(uid_str, title, message, notification_type, module=module):
+                sent += 1
+        return sent
+
+    async def notify_group_file_uploaded(self, group_id: str, uploader_id: str, filename: str) -> int:
+        if not group_id or group_id == "all":
+            return 0
+        group = None
+        try:
+            group = await self.groups.find_by_id(group_id)
+        except Exception:
+            pass
+        group_name = group.get("name", "your group") if group else "your group"
+        uploader_name = await self._resolve_user_name(uploader_id, "A member")
+        recipients = await self._get_group_member_user_ids(group_id, group=group)
+        return await self._notify_users(
+            recipients,
+            "New File Uploaded",
+            f"{uploader_name} uploaded '{filename}' to {group_name}.",
+            "FILE_UPLOADED",
+            exclude_user_id=uploader_id,
+        )
+
+    async def notify_booking_payment_verified(
+        self,
+        booking_id: str,
+        payer_id: str,
+        amount: float | int | None = None,
+        currency: str = "INR",
+    ) -> bool:
+        try:
+            booking = await self.bookings.find_by_id(booking_id)
+        except Exception:
+            booking = None
+        if not booking or not booking.get("venue_id"):
+            return False
+        try:
+            venue = await self.venues.find_by_id(booking["venue_id"])
+        except Exception:
+            venue = None
+        if not venue or not venue.get("created_by"):
+            return False
+        owner_id = str(venue["created_by"])
+        if owner_id == str(payer_id):
+            return False
+        payer_name = await self._resolve_user_name(payer_id, "A customer")
+        venue_name = venue.get("name", "your venue")
+        amt_text = f" of {amount} {currency}" if amount is not None else ""
+        return await self._notify_user(
+            owner_id,
+            "Venue Booking Paid",
+            f"{payer_name} completed payment{amt_text} for {venue_name}.",
+            "PAYMENT_CONFIRMATION",
+        )
 
     async def create_group(self, user_id: str, data: GroupCreateRequest) -> dict:
         creator_user = await self.users.find_by_id(user_id)
@@ -351,6 +535,17 @@ class SportsService:
                     "joined_at": utc_now()
                 }}
             )
+            admin_ids = await self._get_group_admin_ids(member["group_id"], group=group)
+            if member.get("inviter_id"):
+                admin_ids.add(str(member["inviter_id"]))
+            member_name = member.get("name") or "A member"
+            await self._notify_users(
+                admin_ids,
+                "Invitation Accepted",
+                f"{member_name} accepted the invitation to join {group_name}.",
+                "GROUP_INVITE_RESPONSE",
+                exclude_user_id=await self._resolve_member_user_id(member),
+            )
             return {
                 "status": "success",
                 "action": "accepted",
@@ -364,6 +559,17 @@ class SportsService:
                 {"$set": {
                     "status": "Rejected"
                 }}
+            )
+            admin_ids = await self._get_group_admin_ids(member["group_id"], group=group)
+            if member.get("inviter_id"):
+                admin_ids.add(str(member["inviter_id"]))
+            member_name = member.get("name") or "A member"
+            await self._notify_users(
+                admin_ids,
+                "Invitation Declined",
+                f"{member_name} declined the invitation to join {group_name}.",
+                "GROUP_INVITE_RESPONSE",
+                exclude_user_id=await self._resolve_member_user_id(member),
             )
             return {
                 "status": "success",
@@ -471,6 +677,18 @@ class SportsService:
             }}
         )
 
+        admin_ids = await self._get_group_admin_ids(group_id, group=group)
+        if member.get("inviter_id"):
+            admin_ids.add(str(member["inviter_id"]))
+        member_name = current_user.get("full_name") or member.get("name") or "A member"
+        await self._notify_users(
+            admin_ids,
+            "Invitation Accepted",
+            f"{member_name} accepted the invitation to join {group.get('name', 'Sports Group')}.",
+            "GROUP_INVITE_RESPONSE",
+            exclude_user_id=user_id,
+        )
+
         try:
             redis = RedisClient.get_client()
             await redis.delete("analytics:sports:dashboard:overview", f"analytics:sports:dashboard:overview:{user_id}")
@@ -485,16 +703,32 @@ class SportsService:
             "member_name": current_user.get("full_name") or member.get("name")
         }
 
-    async def remove_member(self, group_id: str, member_id: str) -> None:
+    async def remove_member(self, group_id: str, member_id: str, actor_id: str | None = None) -> None:
         from src.database.base_repository import to_object_id
         or_conditions: list[dict] = [{"user_id": member_id}]
         try:
             or_conditions.append({"_id": to_object_id(member_id)})
         except Exception:
             pass
+        member_doc = await self.members.find_one({"group_id": group_id, "$or": or_conditions})
         deleted = await self.members.collection.delete_one({"group_id": group_id, "$or": or_conditions})
         if deleted.deleted_count == 0:
             raise NotFoundError("Member not found in group")
+
+        target_user_id = await self._resolve_member_user_id(member_doc)
+        if target_user_id and target_user_id != actor_id:
+            group = None
+            try:
+                group = await self.groups.find_by_id(group_id)
+            except Exception:
+                pass
+            group_name = group.get("name", "the group") if group else "the group"
+            await self._notify_user(
+                target_user_id,
+                "Removed from Group",
+                f"You have been removed from {group_name}.",
+                "GROUP_MEMBER_REMOVED",
+            )
 
     async def update_member_role(self, group_id: str, member_id: str, data: UpdateMemberRoleRequest) -> dict:
         from src.database.base_repository import to_object_id
@@ -558,6 +792,24 @@ class SportsService:
             )
         except Exception:
             pass
+
+        if getattr(data, "notify_members", True) is not False:
+            group = None
+            try:
+                group = await self.groups.find_by_id(data.group_id)
+            except Exception:
+                pass
+            group_name = group.get("name", "Sports Group") if group else "Sports Group"
+            when_parts = [p for p in (data.date, data.start_time) if p]
+            when_str = f" on {' at '.join(when_parts)}" if when_parts else ""
+            recipients = await self._get_group_member_user_ids(data.group_id, group=group)
+            await self._notify_users(
+                recipients,
+                "New Event Scheduled",
+                f"{group_name}: '{name_val}'{when_str}.",
+                "EVENT_CREATED",
+                exclude_user_id=user_id,
+            )
 
         return await self.get_event(created["id"])
 
@@ -641,6 +893,33 @@ class SportsService:
         updated = await self.events.update_by_id(event_id, update_data)
         if not updated:
             raise NotFoundError("Event not found")
+
+        if data.notify_members is not False and event.get("group_id"):
+            group = None
+            try:
+                group = await self.groups.find_by_id(event["group_id"])
+            except Exception:
+                pass
+            group_name = group.get("name", "Sports Group") if group else "Sports Group"
+            event_name = updated.get("name") or updated.get("title") or event.get("name") or event.get("title") or "Event"
+            recipients = await self._get_group_member_user_ids(event["group_id"], group=group)
+            if data.status == "Cancelled":
+                await self._notify_users(
+                    recipients,
+                    "Event Cancelled",
+                    f"{group_name}: '{event_name}' has been cancelled.",
+                    "EVENT_CANCELLED",
+                    exclude_user_id=user_id,
+                )
+            else:
+                await self._notify_users(
+                    recipients,
+                    "Event Updated",
+                    f"{group_name}: '{event_name}' details have been updated.",
+                    "EVENT_UPDATED",
+                    exclude_user_id=user_id,
+                )
+
         return await self.get_event(event_id)
 
     async def delete_event(self, event_id: str, user_id: str = None) -> None:
@@ -654,13 +933,50 @@ class SportsService:
         if not deleted:
             raise NotFoundError("Event not found")
 
+        if event.get("group_id"):
+            group = None
+            try:
+                group = await self.groups.find_by_id(event["group_id"])
+            except Exception:
+                pass
+            group_name = group.get("name", "Sports Group") if group else "Sports Group"
+            event_name = event.get("name") or event.get("title") or "Event"
+            recipients = await self._get_group_member_user_ids(event["group_id"], group=group)
+            await self._notify_users(
+                recipients,
+                "Event Cancelled",
+                f"{group_name}: '{event_name}' has been removed.",
+                "EVENT_CANCELLED",
+                exclude_user_id=user_id,
+            )
+
     async def rsvp_event(self, event_id: str, user_id: str, data: RsvpRequest) -> dict:
         await self.rsvps.collection.update_one(
             {"event_id": event_id, "user_id": user_id},
             {"$set": {"status": data.status, "updated_at": utc_now()}},
             upsert=True
         )
-        return await self.rsvps.find_one({"event_id": event_id, "user_id": user_id})
+        rsvp = await self.rsvps.find_one({"event_id": event_id, "user_id": user_id})
+
+        try:
+            event = await self.events.find_by_id(event_id)
+        except Exception:
+            event = None
+        if event and event.get("group_id"):
+            admin_ids = await self._get_group_admin_ids(event["group_id"])
+            if event.get("created_by"):
+                admin_ids.add(str(event["created_by"]))
+            member_name = await self._resolve_user_name(user_id, "A member")
+            event_name = event.get("name") or event.get("title") or "Event"
+            await self._notify_users(
+                admin_ids,
+                "Event RSVP Updated",
+                f"{member_name} responded '{data.status}' to {event_name}.",
+                "EVENT_RSVP",
+                exclude_user_id=user_id,
+            )
+
+        return rsvp
 
     async def get_rsvps(self, event_id: str) -> list[dict]:
         return await self.rsvps.find_many({"event_id": event_id})
@@ -685,6 +1001,16 @@ class SportsService:
             upsert=True
         )
         await self._invalidate_dashboard_cache(marked_by, data.user_id)
+
+        if data.user_id and str(data.user_id) != str(marked_by):
+            event_name = event.get("name") or event.get("title") or "the event"
+            await self._notify_user(
+                data.user_id,
+                "Attendance Marked",
+                f"Your attendance for '{event_name}' was marked as {data.attendance_status}.",
+                "ATTENDANCE_MARKED",
+            )
+
         return await self.attendance.find_one({"event_id": data.event_id, "user_id": data.user_id})
 
     async def get_attendance(self, event_id: str) -> list[dict]:
@@ -855,19 +1181,79 @@ class SportsService:
             
             booking_id_str = booking_id["id"] if isinstance(booking_id, dict) else str(booking_id)
 
+            venue_id = data.venue_id or slot.get("venue_id")
+            if venue_id:
+                try:
+                    venue = await self.venues.find_by_id(venue_id)
+                except Exception:
+                    venue = None
+                if venue and venue.get("created_by") and str(venue["created_by"]) != str(user_id):
+                    booker_name = await self._resolve_user_name(user_id, "A customer")
+                    slot_date = getattr(data, "booking_date", None) or slot.get("date") or ""
+                    slot_time = f"{slot.get('start_time', '')}-{slot.get('end_time', '')}".strip("-")
+                    when = f"{slot_date}{f' ({slot_time})' if slot_time else ''}".strip()
+                    when_msg = f" for {when}" if when else ""
+                    await self._notify_user(
+                        venue["created_by"],
+                        "New Venue Booking Request",
+                        f"{booker_name} requested {venue.get('name', 'your venue')}{when_msg}.",
+                        "BOOKING_REQUEST",
+                    )
+
             # Return the HELD booking, waiting for payment confirmation
             return await self.get_booking(booking_id_str)
         finally:
             # Release lock after we have successfully persisted to DB (or failed)
             await redis_client.delete(lock_key)
 
-    async def confirm_booking(self, booking_id: str, status: str = "CONFIRMED") -> dict:
+    async def confirm_booking(
+        self, booking_id: str, status: str = "CONFIRMED", actor_id: str | None = None
+    ) -> dict:
         booking = await self.get_booking(booking_id)
         if booking.get("booking_status") == status:
             return booking
             
         await self.bookings.update_by_id(booking_id, {"booking_status": status})
-        return await self.get_booking(booking_id)
+        updated = await self.get_booking(booking_id)
+
+        venue = None
+        if booking.get("venue_id"):
+            try:
+                venue = await self.venues.find_by_id(booking["venue_id"])
+            except Exception:
+                pass
+        venue_name = venue.get("name", "the venue") if venue else "the venue"
+        owner_id = str(venue["created_by"]) if venue and venue.get("created_by") else None
+        booker_id = str(booking["booked_by"]) if booking.get("booked_by") else None
+        status_upper = status.upper()
+
+        if status_upper == "PENDING":
+            if owner_id and owner_id != str(actor_id or ""):
+                booker_name = await self._resolve_user_name(booker_id, "A customer")
+                await self._notify_user(
+                    owner_id,
+                    "Booking Pending Approval",
+                    f"{booker_name} submitted a paid booking for {venue_name} awaiting your approval.",
+                    "BOOKING_REQUEST",
+                )
+        else:
+            if booker_id and booker_id != str(actor_id or ""):
+                await self._notify_user(
+                    booker_id,
+                    f"Booking {status_upper.title()}",
+                    f"Your booking for {venue_name} is now {status_upper.lower()}.",
+                    "BOOKING_STATUS",
+                )
+            if owner_id and owner_id != str(actor_id or "") and owner_id != booker_id:
+                booker_name = await self._resolve_user_name(booker_id, "A customer")
+                await self._notify_user(
+                    owner_id,
+                    f"Booking {status_upper.title()}",
+                    f"{booker_name}'s booking for {venue_name} is now {status_upper.lower()}.",
+                    "BOOKING_UPDATE",
+                )
+
+        return updated
 
     async def update_booking_status(self, booking_id: str, status: str, owner_id: str) -> dict:
         booking = await self.get_booking(booking_id)
@@ -875,9 +1261,26 @@ class SportsService:
         if venue.get("created_by") != owner_id:
             raise AppException(403, "Not authorized to update this booking")
             
-        await self.bookings.update_by_id(booking_id, {"booking_status": status.upper()})
-        if status.upper() in ["REJECTED", "CANCELLED"]:
+        status_upper = status.upper()
+        await self.bookings.update_by_id(booking_id, {"booking_status": status_upper})
+        if status_upper in ["REJECTED", "CANCELLED"]:
             await self.slots.update_by_id(booking["slot_id"], {"is_available": True})
+
+        booker_id = booking.get("booked_by")
+        if booker_id and str(booker_id) != str(owner_id):
+            venue_name = venue.get("name", "the venue")
+            title_map = {
+                "CONFIRMED": "Booking Confirmed",
+                "REJECTED": "Booking Rejected",
+                "CANCELLED": "Booking Cancelled",
+            }
+            await self._notify_user(
+                booker_id,
+                title_map.get(status_upper, "Booking Status Updated"),
+                f"Your booking for {venue_name} has been {status_upper.lower()} by the venue owner.",
+                "BOOKING_STATUS",
+            )
+
         return await self.get_booking(booking_id)
 
     async def get_booking(self, booking_id: str) -> dict:
@@ -926,7 +1329,7 @@ class SportsService:
         
         return bookings
 
-    async def cancel_booking(self, booking_id: str) -> dict:
+    async def cancel_booking(self, booking_id: str, actor_id: str | None = None) -> dict:
         booking = await self.get_booking(booking_id)
         if booking.get("booking_status") in ["CANCELLED", "COMPLETED"]:
             raise AppException(400, "Booking cannot be cancelled")
@@ -940,6 +1343,33 @@ class SportsService:
             {"_id": ObjectId(booking["slot_id"])},
             {"$set": {"is_available": True}}
         )
+
+        venue = None
+        if booking.get("venue_id"):
+            try:
+                venue = await self.venues.find_by_id(booking["venue_id"])
+            except Exception:
+                pass
+        venue_name = venue.get("name", "the venue") if venue else "the venue"
+        owner_id = str(venue["created_by"]) if venue and venue.get("created_by") else None
+        booker_id = str(booking["booked_by"]) if booking.get("booked_by") else None
+        actor_name = await self._resolve_user_name(actor_id or booker_id, "A user")
+
+        if owner_id and owner_id != str(actor_id or ""):
+            await self._notify_user(
+                owner_id,
+                "Venue Booking Cancelled",
+                f"{actor_name} cancelled a booking for {venue_name}.",
+                "BOOKING_STATUS",
+            )
+        if booker_id and booker_id != str(actor_id or ""):
+            await self._notify_user(
+                booker_id,
+                "Booking Cancelled",
+                f"Your booking for {venue_name} has been cancelled.",
+                "BOOKING_STATUS",
+            )
+
         return await self.get_booking(booking_id)
 
     async def create_payment_request(self, user_id: str, data: PaymentRequestCreateRequest) -> dict:
@@ -959,6 +1389,17 @@ class SportsService:
         })
         created = await self.payment_requests.insert(doc)
         await self._invalidate_dashboard_cache(user_id)
+
+        group_name = group.get("name", "your group")
+        recipients = await self._get_group_member_user_ids(data.group_id, group=group)
+        await self._notify_users(
+            recipients,
+            "New Payment Request",
+            f"{group_name}: '{data.title}' for ₹{data.amount} is requested.",
+            "PAYMENT_REQUEST",
+            exclude_user_id=user_id,
+        )
+
         return await self.get_payment_request(created["id"])
 
     async def list_payment_requests(self, group_id: str = None, user_id: str = None) -> list[dict]:
@@ -989,7 +1430,9 @@ class SportsService:
 
     async def record_member_payment(self, request_id: str, user_id: str) -> dict:
         req = await self.get_payment_request(request_id)
-        paid_ids = list(set((req.get("paid_member_ids") or []) + [user_id]))
+        existing_paid_ids = req.get("paid_member_ids") or []
+        already_paid = user_id in existing_paid_ids
+        paid_ids = list(set(existing_paid_ids + [user_id]))
         total = req.get("total_members", 1)
         new_status = "Paid" if len(paid_ids) >= total else req.get("status", "Pending")
         updated = await self.payment_requests.update_by_id(request_id, {
@@ -1002,7 +1445,46 @@ class SportsService:
             raise NotFoundError("Payment request not found")
         updated["has_paid"] = True
         await self._invalidate_dashboard_cache(user_id, updated.get("created_by"))
+
+        admin_id = updated.get("created_by") or req.get("created_by")
+        if not already_paid and admin_id and str(admin_id) != str(user_id):
+            member_name = await self._resolve_user_name(user_id, "A member")
+            req_title = req.get("title") or "Payment Request"
+            amount = req.get("amount", 0)
+            await self._notify_user(
+                admin_id,
+                "Member Payment Received",
+                f"{member_name} paid ₹{amount} for '{req_title}'.",
+                "PAYMENT",
+            )
+
         return updated
+
+    async def remind_payment_request(self, request_id: str, actor_id: str) -> dict:
+        req = await self.get_payment_request(request_id)
+        group_id = req.get("group_id")
+        if group_id and not await self.check_is_group_admin_or_owner(group_id, actor_id):
+            raise AppException(403, "Only club admins can send payment reminders")
+
+        group = None
+        if group_id:
+            try:
+                group = await self.groups.find_by_id(group_id)
+            except Exception:
+                pass
+        group_name = group.get("name", "your group") if group else "your group"
+        paid_set = {str(uid) for uid in (req.get("paid_member_ids") or [])}
+        member_ids = await self._get_group_member_user_ids(group_id, group=group) if group_id else set()
+        pending_ids = [uid for uid in member_ids if uid not in paid_set]
+
+        notified_count = await self._notify_users(
+            pending_ids,
+            "Payment Reminder",
+            f"Reminder: ₹{req.get('amount', 0)} is due for '{req.get('title', 'Payment Request')}' in {group_name}.",
+            "PAYMENT_REMINDER",
+            exclude_user_id=actor_id,
+        )
+        return {"request_id": request_id, "notified_count": notified_count}
 
     async def update_payment_request_status(self, request_id: str, status: str = "Paid", user_id: str = None) -> dict:
         if user_id and status == "Paid":
@@ -1044,6 +1526,22 @@ class SportsService:
             "updated_at": utc_now(),
         }
         created = await self.polls.insert(poll_doc)
+
+        group = None
+        try:
+            group = await self.groups.find_by_id(data.group_id)
+        except Exception:
+            pass
+        group_name = group.get("name", "your group") if group else "your group"
+        recipients = await self._get_group_member_user_ids(data.group_id, group=group)
+        await self._notify_users(
+            recipients,
+            "New Poll Created",
+            f"{group_name}: {created_by_name} created a poll — \"{data.question}\".",
+            "POLL_CREATED",
+            exclude_user_id=user_id,
+        )
+
         return await self._enrich_poll_for_user(created, user_id)
 
     async def _enrich_poll_for_user(self, poll: dict, user_id: str | None = None) -> dict:
@@ -1200,6 +1698,22 @@ class SportsService:
             "voted_option_ids": voted_ids,
             "updated_at": utc_now(),
         })
+
+        if option_id in voted_ids:
+            chosen_label = next((opt.get("label", "") for opt in options if opt.get("id") == option_id), "")
+            voter_name = await self._resolve_user_name(user_id, "A member")
+            admin_ids = await self._get_group_admin_ids(poll.get("group_id", ""))
+            if poll.get("user_id"):
+                admin_ids.add(str(poll["user_id"]))
+            vote_detail = f"'{chosen_label}'" if chosen_label else "an option"
+            await self._notify_users(
+                admin_ids,
+                "New Poll Vote",
+                f"{voter_name} voted {vote_detail} in '{poll.get('question', 'a poll')}'.",
+                "POLL_VOTE",
+                exclude_user_id=user_id,
+            )
+
         return await self._enrich_poll_for_user(updated or poll, user_id)
 
     async def delete_poll(self, poll_id: str, user_id: str | None = None) -> None:

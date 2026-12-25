@@ -16,6 +16,7 @@ export interface PaymentsService {
   getById(id: string): Promise<ApiResponse<PaymentRequest>>;
   create(input: unknown): Promise<ApiResponse<PaymentRequest>>;
   markPaid(id: string): Promise<ApiResponse<PaymentRequest>>;
+  remind(id: string): Promise<ApiResponse<{ requestId: string; notifiedCount: number }>>;
 }
 
 export const paymentsService: PaymentsService = {
@@ -33,6 +34,10 @@ export const paymentsService: PaymentsService = {
   },
   markPaid: async (id) => {
     const { data } = await apiClient.put(`/api/v1/sports/payment-requests/${id}/status`, { status: "Paid" });
+    return data;
+  },
+  remind: async (id) => {
+    const { data } = await apiClient.post(`/api/v1/sports/payment-requests/${id}/remind`);
     return data;
   },
 };

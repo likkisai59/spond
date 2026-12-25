@@ -119,6 +119,7 @@ export const OWNER_NAV: NavSection[] = [
     items: [
       { label: "Bookings", href: ROUTES.SPORTS_OWNER_BOOKINGS, icon: CalendarCheck },
       { label: "Payments", href: ROUTES.SPORTS_OWNER_PAYMENTS, icon: CreditCard },
+      { label: "Notifications", href: ROUTES.SPORTS_NOTIFICATIONS, icon: Bell },
     ],
   },
   {

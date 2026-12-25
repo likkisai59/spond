@@ -146,8 +146,8 @@ async def list_members(id: str, _: dict = Depends(get_current_user)) -> dict:
     return {"status": "success", "data": {"items": group.get("members", [])}}
 
 @router.delete("/groups/{id}/members/{memberId}")
-async def remove_member(id: str, memberId: str, _: dict = Depends(get_current_user)) -> dict:
-    await service.remove_member(id, memberId)
+async def remove_member(id: str, memberId: str, user: dict = Depends(get_current_user)) -> dict:
+    await service.remove_member(id, memberId, actor_id=user["id"])
     return {"status": "success"}
 
 @router.put("/groups/{id}/members/{memberId}/role")
@@ -318,13 +318,13 @@ async def get_booking(id: str, _: dict = Depends(get_current_user)) -> dict:
     return {"status": "success", "data": booking}
 
 @router.put("/bookings/{id}/cancel")
-async def cancel_booking(id: str, _: dict = Depends(get_current_user)) -> dict:
-    booking = await service.cancel_booking(id)
+async def cancel_booking(id: str, user: dict = Depends(get_current_user)) -> dict:
+    booking = await service.cancel_booking(id, actor_id=user["id"])
     return {"status": "success", "data": booking}
 
 @router.put("/bookings/{id}/confirm")
-async def confirm_booking(id: str, status: str = "CONFIRMED", _: dict = Depends(get_current_user)) -> dict:
-    booking = await service.confirm_booking(id, status)
+async def confirm_booking(id: str, status: str = "CONFIRMED", user: dict = Depends(get_current_user)) -> dict:
+    booking = await service.confirm_booking(id, status, actor_id=user["id"])
     return {"status": "success", "data": booking}
 
 @router.put("/bookings/{id}/status")
@@ -357,6 +357,11 @@ async def update_payment_request_status(id: str, status: str = "Paid", user: dic
 async def record_payment(id: str, user: dict = Depends(get_current_user)) -> dict:
     req = await service.record_member_payment(id, user["id"])
     return {"status": "success", "data": req}
+
+@router.post("/payment-requests/{id}/remind")
+async def remind_payment_request(id: str, user: dict = Depends(get_current_user)) -> dict:
+    result = await service.remind_payment_request(id, user["id"])
+    return {"status": "success", "data": result}
 
 # --- Polls ---
 @router.post("/polls")

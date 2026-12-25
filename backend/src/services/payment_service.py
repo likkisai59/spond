@@ -2,11 +2,14 @@ import razorpay
 import razorpay.errors
 import hmac
 import hashlib
+import logging
 from src.database.mongo import utc_now
 from src.repositories.system import PaymentRepository, TransactionRepository, PaymentReceiptRepository
 from src.exceptions.handlers import NotFoundError, AppException
 from src.core.config import settings
 from src.schemas.payments import CreateOrderRequest, VerifyPaymentRequest, RefundRequest
+
+logger = logging.getLogger("spond.payments")
 
 class PaymentService:
     def __init__(self):
@@ -102,12 +105,19 @@ class PaymentService:
             "created_at": utc_now()
         })
 
-        # Sync Sports payment request if applicable
+        # Sync Sports payment request or venue booking if applicable
         if payment.get("module") == "sports" and payment.get("module_id"):
+            from src.services.sports_service import SportsService
+            sports_svc = SportsService()
             try:
-                from src.services.sports_service import SportsService
-                sports_svc = SportsService()
                 await sports_svc.record_member_payment(payment["module_id"], payment["user_id"])
+            except NotFoundError:
+                await sports_svc.notify_booking_payment_verified(
+                    booking_id=payment["module_id"],
+                    payer_id=payment["user_id"],
+                    amount=payment.get("amount"),
+                    currency=payment.get("currency", "INR"),
+                )
             except Exception as e:
                 logger.warning(f"Could not automatically sync sports payment request: {e}")
 

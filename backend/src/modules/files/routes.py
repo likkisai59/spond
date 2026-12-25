@@ -9,6 +9,12 @@ from src.schemas.files import FolderCreateRequest
 router = APIRouter(prefix="/files", tags=["Files"])
 service = FileService()
 
+
+async def notify_group_file_uploaded_task(group_id: str, uploader_id: str, filename: str) -> None:
+    from src.services.sports_service import SportsService
+    sports_svc = SportsService()
+    await sports_svc.notify_group_file_uploaded(group_id, uploader_id, filename)
+
 @router.post("/upload")
 async def upload_file(
     module: str = Form(...),
@@ -28,6 +34,14 @@ async def upload_file(
         "FILE_UPLOADED",
         module
     )
+
+    if module == "sports" and module_id and module_id != "all":
+        background_tasks.add_task(
+            notify_group_file_uploaded_task,
+            module_id,
+            user["id"],
+            file.filename or "file",
+        )
     
     return {"status": "success", "data": uploaded}
 

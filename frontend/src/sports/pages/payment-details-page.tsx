@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -25,6 +25,7 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { notificationAdded } from "@/store/slices/notification-slice";
 import { paymentStatusSet } from "@/store/sports/payments-slice";
 import { selectAllGroups, selectPaymentById } from "@/store/sports/selectors";
+import { paymentsService } from "@/services/sports";
 import { MOCK_TRANSACTIONS } from "../mocks/transactions.mock";
 import { StatusBadge } from "../components/status-badge";
 import { TransactionTimeline } from "../components/transaction-timeline";
@@ -44,6 +45,7 @@ const TRANSACTION_BADGES: Record<TransactionStatus, string> = {
 export function PaymentDetailsPage() {
   const params = useParams<{ paymentId: string }>();
   const dispatch = useAppDispatch();
+  const [reminding, setReminding] = useState(false);
   const payment = useAppSelector((state) =>
     selectPaymentById(state, params.paymentId)
   );
@@ -123,14 +125,34 @@ export function PaymentDetailsPage() {
     );
   };
 
-  const handleRemind = () => {
-    dispatch(
-      notificationAdded({
-        title: "Reminder sent",
-        message: `Pending members of "${group?.name ?? "the group"}" were reminded about this payment (demo mode).`,
-        variant: "info",
-      })
-    );
+  const handleRemind = async () => {
+    if (reminding) return;
+    setReminding(true);
+    try {
+      const res = await paymentsService.remind(payment.id);
+      const count = res?.data?.notifiedCount;
+      const msg =
+        typeof count === "number"
+          ? `Sent payment reminder to ${count} pending member${count === 1 ? "" : "s"} in "${group?.name ?? "the group"}".`
+          : `Pending members of "${group?.name ?? "the group"}" were reminded about this payment.`;
+      dispatch(
+        notificationAdded({
+          title: "Reminder sent",
+          message: msg,
+          variant: "info",
+        })
+      );
+    } catch {
+      dispatch(
+        notificationAdded({
+          title: "Reminder failed",
+          message: "Could not send payment reminder right now.",
+          variant: "error",
+        })
+      );
+    } finally {
+      setReminding(false);
+    }
   };
 
   return (
@@ -371,9 +393,10 @@ export function PaymentDetailsPage() {
                     variant="outline"
                     className="w-full rounded-full"
                     onClick={handleRemind}
+                    disabled={reminding}
                   >
                     <BellRing />
-                    Send reminder
+                    {reminding ? "Sending..." : "Send reminder"}
                   </Button>
                 </>
               ) : (

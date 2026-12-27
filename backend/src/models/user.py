@@ -10,6 +10,7 @@ def new_user_document(
     email: str,
     password_hash: str,
     phone: str | None = None,
+    club_name: str | None = None,
     role: str = MEMBER,
     accessible_modules: list[str] | None = None,
 ) -> dict:
@@ -18,6 +19,7 @@ def new_user_document(
         "full_name": full_name.strip(),
         "email": email.strip().lower(),
         "phone": phone,
+        "club_name": club_name.strip() if club_name and club_name.strip() else None,
         "password_hash": password_hash,
         "profile_image": None,
         "role": role,
@@ -40,6 +42,7 @@ def public_user(document: dict) -> dict:
         "name": document.get("full_name"),
         "email": document["email"],
         "phone": document.get("phone"),
+        "club_name": document.get("club_name"),
         "profile_image": document.get("profile_image"),
         "role": document["role"],
         "accessible_modules": document.get("accessible_modules", []),

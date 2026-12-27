@@ -37,8 +37,15 @@ function ProfileTab() {
       name: user?.fullName || user?.full_name || user?.name || "",
       email: user?.email || "",
       phone: user?.phone || "",
+      clubName: user?.clubName || user?.club_name || "",
     },
   });
+
+  const canEditClubName =
+    user?.role !== "player" &&
+    user?.role !== "doctor" &&
+    user?.role !== "sports_venue_owner" &&
+    user?.role !== "venue_owner";
 
   useEffect(() => {
     if (user) {
@@ -46,16 +53,22 @@ function ProfileTab() {
         name: user.fullName || user.full_name || user.name || "",
         email: user.email || "",
         phone: user.phone || "",
+        clubName: user.clubName || user.club_name || "",
       });
     }
   }, [user, form]);
 
   const onSubmit: SubmitHandler<ProfileSettingsFormData> = async (data) => {
     try {
-      await apiClient.patch("/api/v1/auth/me", {
+      const cleanClubName = data.clubName?.trim() ?? "";
+      const payload: Record<string, string> = {
         full_name: data.name,
         phone: data.phone,
-      });
+      };
+      if (canEditClubName) {
+        payload.club_name = cleanClubName;
+      }
+      await apiClient.patch("/api/v1/auth/me", payload);
       if (user) {
         setUser({
           ...user,
@@ -63,6 +76,12 @@ function ProfileTab() {
           fullName: data.name,
           full_name: data.name,
           phone: data.phone,
+          ...(canEditClubName
+            ? {
+                clubName: cleanClubName || undefined,
+                club_name: cleanClubName || undefined,
+              }
+            : {}),
         });
       }
       dispatch(
@@ -101,6 +120,14 @@ function ProfileTab() {
             placeholder="9820012345"
             maxLength={10}
           />
+          {canEditClubName ? (
+            <FormInput
+              control={form.control}
+              name="clubName"
+              label="Club name"
+              placeholder="e.g. Strikers Sports Club"
+            />
+          ) : null}
           <div className="flex justify-end">
             <Button type="submit" variant="accent">
               Save profile

@@ -25,6 +25,7 @@ class GroupMemberResponse(CamelModel):
 class GroupResponse(CamelModel):
     id: str
     name: str
+    club_name: str | None = None
     description: str
     category: str | None = None
     sport_type: str | None = None
@@ -45,6 +46,7 @@ class GroupResponse(CamelModel):
 
 class GroupCreateRequest(CamelModel):
     name: str = Field(min_length=2, max_length=100)
+    club_name: str | None = Field(default=None, max_length=100)
     description: str = Field(max_length=500)
     sport_type: str | None = None
     age_group: str | None = None

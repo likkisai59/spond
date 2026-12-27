@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronsLeft, Edit3 } from "lucide-react";
+import { Building2, ChevronsLeft, Edit3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -37,6 +37,7 @@ export function SidebarNav({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const { user } = useAuth();
   const dark = variant === "dark";
   const [mounted, setMounted] = React.useState(false);
 
@@ -44,8 +45,42 @@ export function SidebarNav({
     setMounted(true);
   }, []);
 
+  const clubName = mounted ? (user?.clubName || user?.club_name || "").trim() : "";
+  const isClubAdminSports =
+    Boolean(pathname?.startsWith("/sports")) &&
+    user?.role !== "player" &&
+    user?.role !== "doctor" &&
+    user?.role !== "sports_venue_owner" &&
+    user?.role !== "venue_owner";
+
   return (
     <nav aria-label="Sidebar" className="flex flex-col gap-6 px-3 py-4">
+      {mounted && isClubAdminSports && clubName ? (
+        collapsed ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl border border-pink-400/50 bg-gradient-to-r from-[#ffd1dc] via-[#ffe0cc] to-[#ffd6e4] text-black shadow-sm">
+                <Building2 className="h-4 w-4 text-black" />
+              </div>
+            </TooltipTrigger>
+            <TooltipContent side="right">
+              <p className="font-bold text-black">{clubName}</p>
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          <div className="rounded-xl border border-pink-400/50 bg-gradient-to-r from-[#ffd1dc] via-[#ffe0cc] to-[#ffd6e4] px-3 py-2 shadow-sm">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-black/75">
+              Club
+            </p>
+            <div className="mt-0.5 flex items-center gap-2 text-black">
+              <Building2 className="h-4 w-4 shrink-0 text-black" />
+              <span className="truncate text-sm font-extrabold tracking-tight text-black">
+                {clubName}
+              </span>
+            </div>
+          </div>
+        )
+      ) : null}
       {sections.map((section, sectionIndex) => (
         <div key={section.title ?? `section-${sectionIndex}`} className="space-y-1">
           {mounted && section.title && !collapsed ? (

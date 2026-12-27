@@ -107,15 +107,17 @@ async def me(user: dict = Depends(get_current_user)) -> dict:
     return _ok(user)
 
 
-@router.patch("/me", summary="Update own profile (name, phone)")
+@router.patch("/me", summary="Update own profile (name, phone, club name)")
 async def update_me(
     payload: dict,
     user: dict = Depends(get_current_user),
 ) -> dict:
+    club_name = payload["club_name"] if "club_name" in payload else payload.get("clubName")
     updated = await AuthService().update_profile(
         user_id=user["id"],
         full_name=payload.get("full_name"),
         phone=payload.get("phone"),
+        club_name=club_name,
         notification_preferences=payload.get("notification_preferences"),
     )
     return _ok(updated)

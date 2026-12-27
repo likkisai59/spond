@@ -246,11 +246,26 @@ class SportsService:
         if creator_user and creator_user.get("role") == "player":
             raise AppException(403, "Regular group members cannot create groups")
 
+        existing_club_name = (creator_user.get("club_name") or "").strip() if creator_user else ""
+        incoming_club_name = (getattr(data, "club_name", None) or "").strip()
+        resolved_club_name = existing_club_name or incoming_club_name
+        is_platform_admin = bool(creator_user and creator_user.get("role") in ("super_admin", "platform_admin", "admin"))
+        if not resolved_club_name and not is_platform_admin:
+            raise AppException(400, "Please enter your club name before creating your first group.")
+
+        if not existing_club_name and incoming_club_name and creator_user:
+            await self.users.update_by_id(user_id, {
+                "club_name": incoming_club_name,
+                "updated_at": utc_now(),
+            })
+
         existing = await self.groups.find_one({"name": data.name})
         if existing:
             raise AppException(400, "Group name already exists")
         
         group_doc = data.model_dump(exclude_unset=True, by_alias=False)
+        if resolved_club_name:
+            group_doc["club_name"] = resolved_club_name
         if "logo_url" in group_doc and "logo" not in group_doc:
             group_doc["logo"] = group_doc["logo_url"]
         elif "logo" in group_doc and "logo_url" not in group_doc:

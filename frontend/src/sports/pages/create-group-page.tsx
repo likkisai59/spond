@@ -1,16 +1,17 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowLeft, Check, Globe, ImagePlus, Lock, Trash2 } from "lucide-react";
+import { ArrowLeft, Building2, Check, Globe, ImagePlus, Lock, Trash2 } from "lucide-react";
 import { Breadcrumb } from "@/components/layout/breadcrumb";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/layout/page-header";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Card } from "@/components/shared/card";
 import {
   Form,
@@ -18,6 +19,8 @@ import {
   FormSelect,
   FormTextarea,
 } from "@/components/forms";
+import { useAuth } from "@/hooks";
+import { apiClient } from "@/services/api-client";
 import { useAppDispatch } from "@/store/hooks";
 import { notificationAdded } from "@/store/slices/notification-slice";
 import { createGroupThunk } from "@/store/sports/groups-slice";
@@ -46,12 +49,56 @@ const VISIBILITY_OPTIONS = [
 export function CreateGroupPage() {
   const router = useRouter();
   const dispatch = useAppDispatch();
+  const { user, setUser } = useAuth();
   const inputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const [logoName, setLogoName] = useState<string | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [coverName, setCoverName] = useState<string | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const [clubNameInput, setClubNameInput] = useState("");
+  const [clubNameError, setClubNameError] = useState<string | null>(null);
+  const [savingClubName, setSavingClubName] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const savedClubName = (user?.clubName || user?.club_name || "").trim();
+  const needsClubNameFirst = mounted && Boolean(user) && !savedClubName;
+
+  const handleSaveClubName = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const cleanName = clubNameInput.trim();
+    if (cleanName.length < 2) {
+      setClubNameError("Club name must be at least 2 characters.");
+      return;
+    }
+    setClubNameError(null);
+    setSavingClubName(true);
+    try {
+      await apiClient.patch("/api/v1/auth/me", { club_name: cleanName });
+      if (user) {
+        setUser({
+          ...user,
+          clubName: cleanName,
+          club_name: cleanName,
+        });
+      }
+      dispatch(
+        notificationAdded({
+          title: "Club name saved",
+          message: `"${cleanName}" is now set as your club name.`,
+          variant: "success",
+        })
+      );
+    } catch (err: any) {
+      setClubNameError(err?.message || "Failed to save club name. Please try again.");
+    } finally {
+      setSavingClubName(false);
+    }
+  };
 
   const form = useForm<CreateGroupFormData>({
     resolver: zodResolver(createGroupSchema),
@@ -165,6 +212,7 @@ export function CreateGroupPage() {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         createGroupThunk({
           ...data,
+          clubName: savedClubName || undefined,
           logo: logoPreview || undefined,
           logoUrl: logoPreview || undefined,
           coverImage: coverPreview || undefined,
@@ -229,8 +277,60 @@ export function CreateGroupPage() {
         }
       />
 
-      <Card className="mt-8 animate-fade-in-up p-6 sm:p-8">
-        <Form {...form}>
+      {needsClubNameFirst ? (
+        <Card className="mt-8 animate-fade-in-up p-6 sm:p-8">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+              <Building2 className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold tracking-tight">Enter your club name</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Before creating your first group, enter your club&apos;s name. You only need to do this once and can edit it anytime in Settings.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveClubName} className="mt-6 space-y-4" noValidate>
+            <div className="space-y-2">
+              <label htmlFor="first-club-name" className="text-sm font-semibold">
+                Club name
+              </label>
+              <Input
+                id="first-club-name"
+                value={clubNameInput}
+                onChange={(e) => {
+                  setClubNameInput(e.target.value);
+                  if (clubNameError) setClubNameError(null);
+                }}
+                placeholder="e.g. Strikers Sports Club"
+                maxLength={100}
+                autoFocus
+              />
+              {clubNameError ? (
+                <p className="text-xs font-medium text-destructive">{clubNameError}</p>
+              ) : null}
+            </div>
+
+            <div className="flex justify-end gap-3 pt-2">
+              <Button asChild variant="outline">
+                <Link href={ROUTES.SPORTS_GROUPS}>Cancel</Link>
+              </Button>
+              <Button type="submit" variant="accent" disabled={savingClubName}>
+                {savingClubName ? "Saving..." : "Save & Continue"}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      ) : (
+        <Card className="mt-8 animate-fade-in-up p-6 sm:p-8">
+          {savedClubName ? (
+            <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-semibold text-accent">
+              <Building2 className="h-3.5 w-3.5" />
+              <span>Club: {savedClubName}</span>
+            </div>
+          ) : null}
+          <Form {...form}>
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
             <FormInput
               control={control}
@@ -483,6 +583,7 @@ export function CreateGroupPage() {
           </form>
         </Form>
       </Card>
+      )}
     </PageContainer>
   );
 }

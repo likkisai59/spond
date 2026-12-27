@@ -145,6 +145,14 @@ export const profileSettingsSchema = z.object({
       { message: "Phone number must contain at least 10 digits" }
     )
     .or(z.literal("")),
+  clubName: z
+    .string()
+    .trim()
+    .max(100, "Club name must be 100 characters or fewer")
+    .refine((val) => !val || val.length >= 2, {
+      message: "Club name must be at least 2 characters",
+    })
+    .optional(),
 });
 export type ProfileSettingsFormData = z.infer<typeof profileSettingsSchema>;
 

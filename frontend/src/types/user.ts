@@ -31,6 +31,8 @@ export interface User extends BaseEntity {
   lastName?: string;
   name?: string;
   full_name?: string;
+  clubName?: string;
+  club_name?: string;
   phone?: string;
   avatarUrl?: string;
   role: Role;

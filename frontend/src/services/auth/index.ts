@@ -68,18 +68,24 @@ export interface AuthService {
   getLoginActivity(): Promise<LoginActivityItem[]>;
 }
 
+const normalizeAuthUser = (rawUser: any): User => {
+  const fullName = rawUser?.full_name || rawUser?.name || "";
+  const [first, ...rest] = fullName.split(" ");
+  const clubName = rawUser?.clubName || rawUser?.club_name || undefined;
+  return {
+    ...rawUser,
+    name: fullName,
+    firstName: rawUser?.firstName || first || "User",
+    lastName: rawUser?.lastName || rest.join(" ") || "",
+    clubName,
+    club_name: rawUser?.club_name || rawUser?.clubName || undefined,
+  };
+};
+
 export const authService: AuthService = {
   login: async (payload) => {
     const { data } = await apiClient.post<{ status: string; data: any }>("/api/v1/auth/login", payload);
-    const rawUser = data.data?.user || {};
-    const fullName = rawUser.full_name || rawUser.name || "";
-    const [first, ...rest] = fullName.split(" ");
-    const user = {
-      ...rawUser,
-      name: fullName,
-      firstName: rawUser.firstName || first || "User",
-      lastName: rawUser.lastName || rest.join(" ") || "",
-    };
+    const user = normalizeAuthUser(data.data?.user || {});
     return {
       user,
       accessToken: data.data?.accessToken || data.data?.access_token,
@@ -88,15 +94,7 @@ export const authService: AuthService = {
   },
   register: async (payload) => {
     const { data } = await apiClient.post<{ status: string; data: any }>("/api/v1/auth/register", payload);
-    const rawUser = data.data?.user || {};
-    const fullName = rawUser.full_name || rawUser.name || "";
-    const [first, ...rest] = fullName.split(" ");
-    const user = {
-      ...rawUser,
-      name: fullName,
-      firstName: rawUser.firstName || first || "User",
-      lastName: rawUser.lastName || rest.join(" ") || "",
-    };
+    const user = normalizeAuthUser(data.data?.user || {});
     return {
       user,
       accessToken: data.data?.accessToken || data.data?.access_token,
@@ -112,15 +110,7 @@ export const authService: AuthService = {
   },
   completeSignup: async (payload) => {
     const { data } = await apiClient.post<{ status: string; data: any }>("/api/v1/auth/complete-signup", payload);
-    const rawUser = data.data?.user || {};
-    const fullName = rawUser.full_name || rawUser.name || "";
-    const [first, ...rest] = fullName.split(" ");
-    const user = {
-      ...rawUser,
-      name: fullName,
-      firstName: rawUser.firstName || first || "User",
-      lastName: rawUser.lastName || rest.join(" ") || "",
-    };
+    const user = normalizeAuthUser(data.data?.user || {});
     return {
       user,
       accessToken: data.data?.accessToken || data.data?.access_token,
@@ -140,15 +130,7 @@ export const authService: AuthService = {
   },
   refreshToken: async (payload) => {
     const { data } = await apiClient.post<{ status: string; data: any }>("/api/v1/auth/refresh-token", payload);
-    const rawUser = data.data?.user || {};
-    const fullName = rawUser.full_name || rawUser.name || "";
-    const [first, ...rest] = fullName.split(" ");
-    const user = {
-      ...rawUser,
-      name: fullName,
-      firstName: rawUser.firstName || first || "User",
-      lastName: rawUser.lastName || rest.join(" ") || "",
-    };
+    const user = normalizeAuthUser(data.data?.user || {});
     return {
       user,
       accessToken: data.data?.accessToken || data.data?.access_token,
@@ -157,7 +139,7 @@ export const authService: AuthService = {
   },
   getCurrentUser: async () => {
     const { data } = await apiClient.get<{ status: string; data: User }>("/api/v1/auth/me");
-    return data.data;
+    return normalizeAuthUser(data.data);
   },
   changePassword: async (payload: { current_password: string; new_password: string }) => {
     const { data } = await apiClient.post<{ status: string; data: { message: string } }>(

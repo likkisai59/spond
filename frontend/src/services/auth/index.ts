@@ -79,6 +79,13 @@ const normalizeAuthUser = (rawUser: any): User => {
     lastName: rawUser?.lastName || rest.join(" ") || "",
     clubName,
     club_name: rawUser?.club_name || rawUser?.clubName || undefined,
+    doctorStatus: rawUser?.doctorStatus || rawUser?.doctor_status || null,
+    doctor_status: rawUser?.doctor_status || rawUser?.doctorStatus || null,
+    medicalCouncilId: rawUser?.medicalCouncilId || rawUser?.medical_council_id || undefined,
+    medical_council_id: rawUser?.medical_council_id || rawUser?.medicalCouncilId || undefined,
+    specialization: rawUser?.specialization || undefined,
+    clinicName: rawUser?.clinicName || rawUser?.clinic_name || undefined,
+    clinic_name: rawUser?.clinic_name || rawUser?.clinicName || undefined,
   };
 };
 

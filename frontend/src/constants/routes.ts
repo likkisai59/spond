@@ -25,6 +25,9 @@ export const ROUTES = {
   SPORTS_STATISTICS: "/sports/statistics",
   SPORTS_NOTIFICATIONS: "/sports/notifications",
   SPORTS_SETTINGS: "/sports/settings",
+  SPORTS_PCMA_PLAYER: "/sports/pcma/player",
+  SPORTS_PCMA_DOCTOR: "/sports/pcma/doctor",
+  SPORTS_PCMA_ADMIN: "/sports/pcma/admin",
   SPORTS_OWNER_DASHBOARD: "/sports/owner/dashboard",
   SPORTS_OWNER_VENUES: "/sports/owner/venues",
   SPORTS_OWNER_VENUES_CREATE: "/sports/owner/venues/create",
@@ -62,7 +65,7 @@ export function getDefaultRouteForRole(role: string): string {
     case "sports_venue_owner":
       return ROUTES.SPORTS_OWNER_DASHBOARD;
     case "doctor":
-      return ROUTES.SPORTS_GROUPS;
+      return ROUTES.SPORTS_PCMA_DOCTOR;
     case "client":
       return "/band/client/dashboard";
     case "artist":

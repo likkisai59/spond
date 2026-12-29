@@ -32,6 +32,7 @@ motor==3.6.0
 multidict==6.7.1
 packaging==26.3
 passlib==1.7.4
+pillow>=10.0.0
 pluggy==1.6.0
 propcache==0.5.2
 pyasn1==0.6.4
@@ -49,6 +50,7 @@ python-multipart==0.0.9
 PyYAML==6.0.3
 razorpay==1.4.1
 redis==5.2.1
+reportlab>=4.0.0
 requests==2.34.2
 rsa==4.9.1
 s3transfer==0.10.4

@@ -13,6 +13,7 @@ from src.modules.messages.routes import router as messages_router
 from src.modules.notifications.routes import router as notifications_router
 from src.modules.sports.matches import router as matches_router
 from src.modules.sports.analytics import router as sports_analytics_router
+from src.modules.pcma.routes import router as pcma_router
 
 from src.modules.eventhub.routes import router as eventhub_router
 from src.modules.band.routes import router as band_router
@@ -28,6 +29,7 @@ def get_v1_router() -> APIRouter:
     router.include_router(sports_router)
     router.include_router(matches_router)
     router.include_router(sports_analytics_router)
+    router.include_router(pcma_router)
 
     router.include_router(eventhub_router)
     router.include_router(band_router)

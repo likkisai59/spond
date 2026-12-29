@@ -88,6 +88,7 @@ async def lifespan(app: FastAPI):
         from src.repositories.eventhub import EventHubEventRepository
         from src.repositories.reviews import ReviewRepository
         from src.repositories.favorites import FavoriteRepository
+        from src.repositories.pcma import PCMADisputeRepository, PCMAExamRepository
 
         for repo in (
             RoleRepository(), TokenRepository(), AuditRepository(),
@@ -98,7 +99,8 @@ async def lifespan(app: FastAPI):
             FileRepository(), FolderRepository(), NotificationRepository(), NotificationLogRepository(),
             MatchRepository(), MatchSummaryRepository(), PlayerStatsRepository(),
             DashboardAnalyticsRepository(),
-            ConversationRepository(), MessageRepository(), ReviewRepository(), FavoriteRepository()
+            ConversationRepository(), MessageRepository(), ReviewRepository(), FavoriteRepository(),
+            PCMAExamRepository(), PCMADisputeRepository(),
         ):
             await repo.ensure_indexes()
         await RoleService().seed_roles()

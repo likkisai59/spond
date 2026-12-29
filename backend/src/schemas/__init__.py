@@ -28,6 +28,9 @@ class CompleteSignupRequest(BaseModel):
     phone: str | None = Field(default=None, pattern=r"^[0-9+\-\s]{8,15}$")
     accessible_modules: list[ModuleKey] = Field(default_factory=lambda: ["sports", "band"])
     role: str | None = None
+    medical_council_id: str | None = Field(default=None, max_length=80)
+    specialization: str | None = Field(default=None, max_length=100)
+    clinic_name: str | None = Field(default=None, max_length=120)
 
 
 class VerifyOtpResponse(BaseModel):
@@ -41,6 +44,9 @@ class RegisterRequest(BaseModel):
     phone: str | None = Field(default=None, pattern=r"^[0-9+\-\s]{8,15}$")
     accessible_modules: list[ModuleKey] = Field(default_factory=lambda: ["sports", "band"])
     role: str | None = None
+    medical_council_id: str | None = Field(default=None, max_length=80)
+    specialization: str | None = Field(default=None, max_length=100)
+    clinic_name: str | None = Field(default=None, max_length=120)
 
 
 class LoginRequest(BaseModel):
@@ -79,6 +85,11 @@ class UserResponse(BaseModel):
     name: str | None = None
     email: EmailStr
     phone: str | None = None
+    club_name: str | None = None
+    doctor_status: str | None = None
+    medical_council_id: str | None = None
+    specialization: str | None = None
+    clinic_name: str | None = None
     profile_image: str | None = None
     role: str
     accessible_modules: list[str]

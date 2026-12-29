@@ -17,6 +17,8 @@ SPORTS_BOOKINGS = "sports_bookings"
 SPORTS_PAYMENT_REQUESTS = "sports_payment_requests"
 SPORTS_POLLS = "sports_polls"
 SPORTS_PCMA_RECORDS = "sports_pcma_records"
+PCMA_EXAMS = "pcma_exams"
+PCMA_DISPUTES = "pcma_disputes"
 # Messages Module Collections
 CONVERSATIONS = "conversations"
 MESSAGES = "messages"

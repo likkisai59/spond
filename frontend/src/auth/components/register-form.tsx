@@ -147,6 +147,9 @@ export function RegisterForm() {
       password: "",
       confirmPassword: "",
       role: queryRole === "player" ? "player" : queryRole,
+      medicalCouncilId: "",
+      specialization: "",
+      clinicName: "",
       terms: false,
     },
   });
@@ -155,6 +158,7 @@ export function RegisterForm() {
 
   // Watch password live for the strength bar
   const passwordValue = useWatch({ control, name: "password" });
+  const selectedRole = useWatch({ control, name: "role" });
 
   const [showOtpModal, setShowOtpModal] = useState(false);
   const [pendingData, setPendingData] = useState<RegisterFormData | null>(null);
@@ -257,6 +261,13 @@ export function RegisterForm() {
         password: pendingData.password,
         role: pendingData.role,
         accessible_modules: ["sports", "band"],
+        ...(pendingData.role === "doctor"
+          ? {
+              medical_council_id: pendingData.medicalCouncilId?.trim() || undefined,
+              specialization: pendingData.specialization?.trim() || undefined,
+              clinic_name: pendingData.clinicName?.trim() || undefined,
+            }
+          : {}),
       });
 
       // Instantly log in so the user doesn't have to re-enter password
@@ -349,6 +360,33 @@ export function RegisterForm() {
             { label: "Customer (Book Artists & Venues)", value: "client" },
           ]}
         />
+        {selectedRole === "doctor" ? (
+          <div className="space-y-4 rounded-xl border border-border/70 bg-muted/30 p-4">
+            <p className="text-xs font-semibold text-muted-foreground">
+              Doctor Credentials (reviewed by Club Admin before examining athletes)
+            </p>
+            <FormInput
+              control={control}
+              name="medicalCouncilId"
+              label="Medical Council Registration No."
+              placeholder="e.g. NMC-44921"
+            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormInput
+                control={control}
+                name="specialization"
+                label="Specialization"
+                placeholder="e.g. Sports Medicine"
+              />
+              <FormInput
+                control={control}
+                name="clinicName"
+                label="Clinic / Hospital Name"
+                placeholder="e.g. Apex Sports Clinic"
+              />
+            </div>
+          </div>
+        ) : null}
         <FormCheckbox control={control} name="terms" label={<TermsLabel />} />
         <Button
           type="submit"

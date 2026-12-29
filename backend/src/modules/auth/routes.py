@@ -41,6 +41,9 @@ async def register(payload: RegisterRequest) -> dict:
         phone=payload.phone,
         accessible_modules=list(payload.accessible_modules),
         role=payload.role,
+        medical_council_id=payload.medical_council_id,
+        specialization=payload.specialization,
+        clinic_name=payload.clinic_name,
     )
     return _ok(TokenPairResponse(**session).model_dump(mode="json"), 201)
 
@@ -75,6 +78,9 @@ async def complete_signup(payload: CompleteSignupRequest) -> dict:
         phone=payload.phone,
         accessible_modules=payload.accessible_modules,
         role=payload.role,
+        medical_council_id=payload.medical_council_id,
+        specialization=payload.specialization,
+        clinic_name=payload.clinic_name,
     )
     return _ok(TokenPairResponse(**session).model_dump(mode="json"), 201)
 
@@ -118,6 +124,9 @@ async def update_me(
         full_name=payload.get("full_name"),
         phone=payload.get("phone"),
         club_name=club_name,
+        medical_council_id=payload.get("medical_council_id"),
+        specialization=payload.get("specialization"),
+        clinic_name=payload.get("clinic_name"),
         notification_preferences=payload.get("notification_preferences"),
     )
     return _ok(updated)

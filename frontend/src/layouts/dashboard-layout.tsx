@@ -210,11 +210,15 @@ export function DashboardLayout({
 
       return {
         ...section,
-        items: visibleItems.map((item) =>
-          item.href === ROUTES.SPORTS_MESSAGES
-            ? { ...item, badge: unreadMessagesCount > 0 ? unreadMessagesCount : undefined }
-            : item
-        ),
+        items: visibleItems.map((item) => {
+          if (item.href === ROUTES.SPORTS_MESSAGES) {
+            return { ...item, badge: unreadMessagesCount > 0 ? unreadMessagesCount : undefined };
+          }
+          if (item.href === ROUTES.SPORTS_PCMA_ADMIN && user?.role === "player") {
+            return { ...item, label: "My PCMA Clearance", href: ROUTES.SPORTS_PCMA_PLAYER };
+          }
+          return item;
+        }),
       };
     }).filter((section) => section.items.length > 0);
   }, [groups, user, unreadMessagesCount]);

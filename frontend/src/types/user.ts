@@ -33,6 +33,13 @@ export interface User extends BaseEntity {
   full_name?: string;
   clubName?: string;
   club_name?: string;
+  doctorStatus?: "pending" | "approved" | "rejected" | null;
+  doctor_status?: "pending" | "approved" | "rejected" | null;
+  medicalCouncilId?: string;
+  medical_council_id?: string;
+  specialization?: string;
+  clinicName?: string;
+  clinic_name?: string;
   phone?: string;
   avatarUrl?: string;
   role: Role;

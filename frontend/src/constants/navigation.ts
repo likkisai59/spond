@@ -52,6 +52,7 @@ export const SPORTS_NAV: NavSection[] = [
       },
       { label: "Polls", href: ROUTES.SPORTS_POLLS, icon: Vote },
       { label: "Payments", href: ROUTES.SPORTS_PAYMENTS, icon: CreditCard },
+      { label: "PCMA Clearance", href: ROUTES.SPORTS_PCMA_ADMIN, icon: HeartPulse },
     ],
   },
   {
@@ -89,9 +90,14 @@ export const DOCTOR_NAV: NavSection[] = [
     title: "Player Medical Clearance",
     items: [
       {
-        label: "Medical Clearance (PCMA)",
-        href: ROUTES.SPORTS_GROUPS,
+        label: "Doctor PCMA Portal",
+        href: ROUTES.SPORTS_PCMA_DOCTOR,
         icon: HeartPulse,
+      },
+      {
+        label: "Notifications",
+        href: ROUTES.SPORTS_NOTIFICATIONS,
+        icon: Bell,
       },
     ],
   },

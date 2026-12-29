@@ -63,6 +63,9 @@ class AuthService:
         phone: str | None,
         accessible_modules: list[str],
         role: str | None = None,
+        medical_council_id: str | None = None,
+        specialization: str | None = None,
+        clinic_name: str | None = None,
     ) -> dict:
         self._validate_password(password)
         if await self.users.email_exists(email):
@@ -79,6 +82,9 @@ class AuthService:
             phone=phone,
             role=assign_role,
             accessible_modules=accessible_modules,
+            medical_council_id=medical_council_id,
+            specialization=specialization,
+            clinic_name=clinic_name,
         )
         created = await self.users.insert(document)
         await self.audit.log(user_id=created["id"], action="register", module="auth")
@@ -146,6 +152,9 @@ class AuthService:
         phone: str | None,
         accessible_modules: list[str],
         role: str | None = None,
+        medical_council_id: str | None = None,
+        specialization: str | None = None,
+        clinic_name: str | None = None,
     ) -> dict:
         try:
             payload = security.decode_token(signup_token, security.TOKEN_TYPE_RESET)
@@ -168,6 +177,9 @@ class AuthService:
             phone=phone,
             role=assign_role,
             accessible_modules=accessible_modules,
+            medical_council_id=medical_council_id,
+            specialization=specialization,
+            clinic_name=clinic_name,
         )
         created = await self.users.insert(document)
         await self.audit.log(user_id=created["id"], action="complete_signup", module="auth")
@@ -281,7 +293,18 @@ class AuthService:
         await self.tokens.revoke_all_for_user(user["id"])
         await self.audit.log(user_id=user["id"], action="reset_password", module="auth")
 
-    async def update_profile(self, *, user_id: str, full_name: str | None = None, phone: str | None = None, club_name: str | None = None, notification_preferences: dict | None = None) -> dict:
+    async def update_profile(
+        self,
+        *,
+        user_id: str,
+        full_name: str | None = None,
+        phone: str | None = None,
+        club_name: str | None = None,
+        medical_council_id: str | None = None,
+        specialization: str | None = None,
+        clinic_name: str | None = None,
+        notification_preferences: dict | None = None,
+    ) -> dict:
         """Update the authenticated user's own profile fields."""
         from datetime import datetime, timezone
         user = await self.users.find_by_id(user_id)
@@ -294,6 +317,12 @@ class AuthService:
             updates["phone"] = phone.strip()
         if club_name is not None:
             updates["club_name"] = club_name.strip() or None
+        if medical_council_id is not None:
+            updates["medical_council_id"] = medical_council_id.strip() or None
+        if specialization is not None:
+            updates["specialization"] = specialization.strip() or None
+        if clinic_name is not None:
+            updates["clinic_name"] = clinic_name.strip() or None
         if notification_preferences is not None:
             updates["notification_preferences"] = notification_preferences
         await self.users.update_by_id(user_id, updates)

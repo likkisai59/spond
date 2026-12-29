@@ -1,7 +1,7 @@
 """User document model + construction helpers."""
 from datetime import datetime, timezone
 
-from src.constants.roles import MEMBER
+from src.constants.roles import DOCTOR, MEMBER
 
 
 def new_user_document(
@@ -13,13 +13,21 @@ def new_user_document(
     club_name: str | None = None,
     role: str = MEMBER,
     accessible_modules: list[str] | None = None,
+    medical_council_id: str | None = None,
+    specialization: str | None = None,
+    clinic_name: str | None = None,
 ) -> dict:
     now = datetime.now(timezone.utc)
+    is_doc = role == DOCTOR
     return {
         "full_name": full_name.strip(),
         "email": email.strip().lower(),
         "phone": phone,
         "club_name": club_name.strip() if club_name and club_name.strip() else None,
+        "doctor_status": "pending" if is_doc else None,
+        "medical_council_id": medical_council_id.strip() if medical_council_id and medical_council_id.strip() else None,
+        "specialization": specialization.strip() if specialization and specialization.strip() else None,
+        "clinic_name": clinic_name.strip() if clinic_name and clinic_name.strip() else None,
         "password_hash": password_hash,
         "profile_image": None,
         "role": role,
@@ -43,6 +51,10 @@ def public_user(document: dict) -> dict:
         "email": document["email"],
         "phone": document.get("phone"),
         "club_name": document.get("club_name"),
+        "doctor_status": document.get("doctor_status"),
+        "medical_council_id": document.get("medical_council_id"),
+        "specialization": document.get("specialization"),
+        "clinic_name": document.get("clinic_name"),
         "profile_image": document.get("profile_image"),
         "role": document["role"],
         "accessible_modules": document.get("accessible_modules", []),

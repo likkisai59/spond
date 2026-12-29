@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Award, CheckCircle2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import { Card } from "@/components/shared/card";
-import { Badge } from "@/components/ui/badge";
 import { groupsService } from "@/services/sports/groups.service";
+import { pcmaService } from "@/services/sports/pcma.service";
 import { formatDate } from "@/utils/date";
 
 export default function VerifyCertificatePage() {
@@ -17,20 +17,24 @@ export default function VerifyCertificatePage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (certificateId) {
-      groupsService
-        .verifyCertificate(certificateId)
-        .then((res) => {
-          setData(res.data);
-        })
-        .catch((err) => {
+    if (!certificateId) return;
+    pcmaService
+      .verifyPublicCertificate(certificateId)
+      .then((res) => setData(res))
+      .catch(async () => {
+        try {
+          const legacy = await groupsService.verifyCertificate(certificateId);
+          setData(legacy.data);
+        } catch (err: any) {
           setError(err?.message || "Medical certificate not found or invalid");
-        })
-        .finally(() => {
-          setLoading(false);
-        });
-    }
+        }
+      })
+      .finally(() => setLoading(false));
   }, [certificateId]);
+
+  const outcome = data?.outcome || (data?.isValid ? "Fit" : "Expired");
+  const isConditional = Boolean(data?.isConditional || outcome === "Fit with restrictions");
+  const isValid = Boolean(data?.isValid);
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
@@ -42,7 +46,7 @@ export default function VerifyCertificatePage() {
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight">PCMA Clearance Check</h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Pre-Competition Medical Assessment Verification
+            AIFF PCMA-3 Pre-Competition Clearance Portal
           </p>
         </div>
 
@@ -60,43 +64,75 @@ export default function VerifyCertificatePage() {
             <p className="text-[11px] text-muted-foreground font-mono">ID: {certificateId}</p>
           </Card>
         ) : data ? (
-          <Card className="p-6 border-emerald-500/30 bg-card shadow-lg text-center space-y-4">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500">
-              {data.is_valid ? <ShieldCheck className="h-8 w-8" /> : <ShieldAlert className="h-8 w-8 text-amber-500" />}
+          <Card
+            className={`p-6 bg-card shadow-lg text-center space-y-4 ${!isValid
+              ? "border-destructive/30"
+              : isConditional
+                ? "border-amber-500/40"
+                : "border-emerald-500/30"
+              }`}
+          >
+            <div
+              className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full ${!isValid
+                ? "bg-destructive/10 text-destructive"
+                : isConditional
+                  ? "bg-amber-500/15 text-amber-500"
+                  : "bg-emerald-500/10 text-emerald-500"
+                }`}
+            >
+              {isValid ? <ShieldCheck className="h-8 w-8" /> : <ShieldAlert className="h-8 w-8" />}
             </div>
 
             <div>
-              <div className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${!isValid
+                  ? "bg-destructive/15 text-destructive"
+                  : isConditional
+                    ? "bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                    : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                  }`}
+              >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {data.is_valid ? "VALID & CLEARED TO PLAY" : "CLEARANCE EXPIRED"}
+                {!isValid
+                  ? "CLEARANCE EXPIRED"
+                  : isConditional
+                    ? "FIT WITH RESTRICTIONS (CONDITIONAL)"
+                    : "VALID & CLEARED TO PLAY"}
               </div>
               <h2 className="mt-3 text-2xl font-extrabold tracking-tight">
-                {data.player_name || "Player"}
+                {data.playerName || "Athlete"}
               </h2>
               <p className="text-xs font-mono text-muted-foreground mt-0.5">
-                {data.certificate_number}
+                {data.certificateNumber}
               </p>
             </div>
 
+            {isConditional && data.restrictions ? (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-left text-xs">
+                <span className="font-bold">Play Condition / Restriction: </span>
+                <span>{data.restrictions}</span>
+              </div>
+            ) : null}
+
             <div className="divide-y divide-border text-left text-xs border-t border-b border-border py-2">
               <div className="flex justify-between py-2">
-                <span className="text-muted-foreground font-medium">Assessing Doctor</span>
-                <span className="font-bold">{data.doctor_name || "Club Medical Officer"}</span>
+                <span className="text-muted-foreground font-medium">Clearance Status</span>
+                <span className="font-bold">{data.status || outcome}</span>
               </div>
               <div className="flex justify-between py-2">
                 <span className="text-muted-foreground font-medium">Certified Date</span>
-                <span>{data.issued_at ? formatDate(data.issued_at) : "Verified"}</span>
+                <span>{data.issuedAt ? formatDate(data.issuedAt) : "Verified"}</span>
               </div>
               <div className="flex justify-between py-2">
                 <span className="text-muted-foreground font-medium">Valid Until</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  {data.expires_at ? formatDate(data.expires_at) : "Active"}
+                <span className={`font-bold ${isValid ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                  {data.expiresAt ? formatDate(data.expiresAt) : "Active"}
                 </span>
               </div>
             </div>
 
             <p className="text-[11px] text-muted-foreground italic">
-              Verified through Spond Sports Health & Safety Registry.
+              Privacy-protected verification via Mukijo Digital PCMA Registry (status and validity only).
             </p>
           </Card>
         ) : null}

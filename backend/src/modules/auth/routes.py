@@ -44,6 +44,7 @@ async def register(payload: RegisterRequest) -> dict:
         medical_council_id=payload.medical_council_id,
         specialization=payload.specialization,
         clinic_name=payload.clinic_name,
+        invited_by_admin_id=payload.invited_by_admin_id,
     )
     return _ok(TokenPairResponse(**session).model_dump(mode="json"), 201)
 
@@ -81,6 +82,7 @@ async def complete_signup(payload: CompleteSignupRequest) -> dict:
         medical_council_id=payload.medical_council_id,
         specialization=payload.specialization,
         clinic_name=payload.clinic_name,
+        invited_by_admin_id=payload.invited_by_admin_id,
     )
     return _ok(TokenPairResponse(**session).model_dump(mode="json"), 201)
 

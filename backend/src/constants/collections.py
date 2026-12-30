@@ -19,6 +19,7 @@ SPORTS_POLLS = "sports_polls"
 SPORTS_PCMA_RECORDS = "sports_pcma_records"
 PCMA_EXAMS = "pcma_exams"
 PCMA_DISPUTES = "pcma_disputes"
+PCMA_DOCTOR_INVITES = "pcma_doctor_invites"
 # Messages Module Collections
 CONVERSATIONS = "conversations"
 MESSAGES = "messages"

@@ -1,6 +1,6 @@
 """Pydantic schemas for Digital PCMA (AIFF PCMA-3 Annexure I)."""
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 from src.constants.pcma_questions import PCMA_3_QUESTION_IDS
@@ -111,6 +111,11 @@ class PCMAExamAssessRequest(CamelModel):
 class PCMADoctorApprovalRequest(CamelModel):
     status: Literal["approved", "rejected", "pending"]
     notes: str | None = None
+
+
+class PCMADoctorInviteRequest(CamelModel):
+    email: EmailStr
+    group_name: str | None = None
 
 
 class PCMAAssignDoctorRequest(CamelModel):

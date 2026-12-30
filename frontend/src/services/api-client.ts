@@ -89,8 +89,13 @@ apiClient.interceptors.request.use(
 
 apiClient.interceptors.response.use(
   (response) => {
-    // Auto-convert snake_case keys → camelCase for all successful responses
-    if (response.data && typeof response.data === "object") {
+    // Auto-convert snake_case keys → camelCase for JSON responses only (preserve binary Blobs / ArrayBuffers)
+    const isBinary =
+      response.config?.responseType === "blob" ||
+      response.config?.responseType === "arraybuffer" ||
+      (typeof Blob !== "undefined" && response.data instanceof Blob) ||
+      (typeof ArrayBuffer !== "undefined" && response.data instanceof ArrayBuffer);
+    if (!isBinary && response.data && typeof response.data === "object") {
       response.data = deepCamel(response.data);
     }
     return response;

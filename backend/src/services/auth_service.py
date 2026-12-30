@@ -13,6 +13,7 @@ from src.models.otp import new_otp_document
 from src.repositories import TokenRepository, UserRepository, OtpRepository
 from src.services.audit_service import AuditService
 from src.services.email_service import EmailService
+from src.services.notification_service import NotificationService
 import asyncio
 import os
 import secrets
@@ -27,6 +28,72 @@ class AuthService:
         self.otps = OtpRepository()
         self.audit = AuditService()
         self.email_service = EmailService()
+
+    async def _resolve_doctor_invite(
+        self,
+        *,
+        email: str,
+        invited_by_admin_id: str | None,
+    ) -> tuple[str | None, str | None, dict | None]:
+        """Match a registering doctor to the inviting Club Admin via token or invited email."""
+        clean_email = email.strip().lower()
+        resolved_admin_id = invited_by_admin_id.strip() if invited_by_admin_id and invited_by_admin_id.strip() else None
+        resolved_club_name: str | None = None
+        invite_doc: dict | None = None
+        try:
+            from src.repositories.pcma import PCMADoctorInviteRepository
+            from src.repositories.sports import GroupRepository
+
+            invites = PCMADoctorInviteRepository()
+            if resolved_admin_id:
+                invite_doc = await invites.find_one({"email": clean_email, "invited_by_admin_id": resolved_admin_id})
+            if not invite_doc:
+                invite_doc = await invites.find_one({"email": clean_email})
+                if invite_doc and not resolved_admin_id:
+                    resolved_admin_id = invite_doc.get("invited_by_admin_id")
+            if invite_doc:
+                resolved_club_name = invite_doc.get("club_name")
+
+            if not resolved_admin_id:
+                grp = await GroupRepository().find_one({"assigned_doctor_email": clean_email})
+                if grp:
+                    resolved_admin_id = str(grp.get("created_by") or "") or None
+
+            if resolved_admin_id and not resolved_club_name:
+                admin_doc = await self.users.find_by_id(resolved_admin_id)
+                if admin_doc:
+                    resolved_club_name = admin_doc.get("club_name")
+        except Exception:
+            pass
+        return resolved_admin_id, resolved_club_name, invite_doc
+
+    async def _finalize_doctor_invite(
+        self,
+        *,
+        doctor_user: dict,
+        resolved_admin_id: str | None,
+        invite_doc: dict | None,
+    ) -> None:
+        if not resolved_admin_id:
+            return
+        try:
+            from src.database.mongo import utc_now
+            from src.repositories.pcma import PCMADoctorInviteRepository
+
+            if invite_doc and invite_doc.get("id"):
+                await PCMADoctorInviteRepository().update_by_id(
+                    invite_doc["id"],
+                    {"status": "registered", "doctor_id": doctor_user["id"], "updated_at": utc_now()},
+                )
+            await NotificationService().create_notification(
+                user_id=str(resolved_admin_id),
+                title="New Doctor Pending Approval",
+                message=f"Dr. {doctor_user.get('full_name') or 'Physician'} submitted their Medical Council credentials and is awaiting your approval.",
+                notification_type="SYSTEM",
+                module="sports",
+            )
+        except Exception:
+            pass
 
     # ---------- helpers ----------
     def _validate_role(self, role: str) -> None:
@@ -66,6 +133,7 @@ class AuthService:
         medical_council_id: str | None = None,
         specialization: str | None = None,
         clinic_name: str | None = None,
+        invited_by_admin_id: str | None = None,
     ) -> dict:
         self._validate_password(password)
         if await self.users.email_exists(email):
@@ -74,19 +142,36 @@ class AuthService:
         # Allow public registration for standard client/provider/sports roles (prevent admin privilege escalation)
         valid_roles = [MEMBER, DOCTOR, "venue_owner", "sports_venue_owner", "client", "artist", "band", "player", "coach"]
         assign_role: str = role if role in valid_roles else MEMBER
-        
+
+        resolved_admin_id = None
+        resolved_club_name = None
+        invite_doc = None
+        if assign_role == DOCTOR:
+            resolved_admin_id, resolved_club_name, invite_doc = await self._resolve_doctor_invite(
+                email=email,
+                invited_by_admin_id=invited_by_admin_id,
+            )
+
         document = new_user_document(
             full_name=full_name,
             email=email,
             password_hash=security.hash_password(password),
             phone=phone,
+            club_name=resolved_club_name,
             role=assign_role,
             accessible_modules=accessible_modules,
             medical_council_id=medical_council_id,
             specialization=specialization,
             clinic_name=clinic_name,
+            invited_by_admin_id=resolved_admin_id,
         )
         created = await self.users.insert(document)
+        if assign_role == DOCTOR:
+            await self._finalize_doctor_invite(
+                doctor_user=created,
+                resolved_admin_id=resolved_admin_id,
+                invite_doc=invite_doc,
+            )
         await self.audit.log(user_id=created["id"], action="register", module="auth")
         return await self._issue_tokens(created)
 
@@ -155,6 +240,7 @@ class AuthService:
         medical_council_id: str | None = None,
         specialization: str | None = None,
         clinic_name: str | None = None,
+        invited_by_admin_id: str | None = None,
     ) -> dict:
         try:
             payload = security.decode_token(signup_token, security.TOKEN_TYPE_RESET)
@@ -169,19 +255,36 @@ class AuthService:
             
         valid_roles = [MEMBER, DOCTOR, "venue_owner", "sports_venue_owner", "client", "artist", "band", "player", "coach"]
         assign_role = role if role in valid_roles else MEMBER
-        
+
+        resolved_admin_id = None
+        resolved_club_name = None
+        invite_doc = None
+        if assign_role == DOCTOR:
+            resolved_admin_id, resolved_club_name, invite_doc = await self._resolve_doctor_invite(
+                email=email,
+                invited_by_admin_id=invited_by_admin_id,
+            )
+
         document = new_user_document(
             full_name=full_name,
             email=email,
             password_hash=security.hash_password(password),
             phone=phone,
+            club_name=resolved_club_name,
             role=assign_role,
             accessible_modules=accessible_modules,
             medical_council_id=medical_council_id,
             specialization=specialization,
             clinic_name=clinic_name,
+            invited_by_admin_id=resolved_admin_id,
         )
         created = await self.users.insert(document)
+        if assign_role == DOCTOR:
+            await self._finalize_doctor_invite(
+                doctor_user=created,
+                resolved_admin_id=resolved_admin_id,
+                invite_doc=invite_doc,
+            )
         await self.audit.log(user_id=created["id"], action="complete_signup", module="auth")
         return await self._issue_tokens(created)
 

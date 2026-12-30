@@ -1760,18 +1760,41 @@ class SportsService:
         if not updated:
             raise NotFoundError("Group not found")
 
-        # Send notification email if doctor was newly assigned or updated
+        # Send notification email & link invite if doctor was newly assigned or updated
         if data.is_pcma_enabled and new_doctor and new_doctor != old_doctor:
             try:
+                from urllib.parse import quote
+                from src.core.config import get_frontend_url
+                from src.repositories.pcma import PCMADoctorInviteRepository
+
+                owner_id = str(group.get("created_by") or user_id)
                 admin_name = "Club Admin"
                 if ObjectId.is_valid(str(user_id)):
                     admin_user = await self.users.find_by_id(user_id)
                     if admin_user:
                         admin_name = admin_user.get("full_name", "Club Admin")
+
+                invite_repo = PCMADoctorInviteRepository()
+                existing_inv = await invite_repo.find_one({"email": new_doctor, "invited_by_admin_id": owner_id})
+                now = utc_now()
+                if existing_inv:
+                    await invite_repo.update_by_id(existing_inv["id"], {"updated_at": now})
+                else:
+                    await invite_repo.insert({
+                        "email": new_doctor,
+                        "invited_by_admin_id": owner_id,
+                        "club_name": group.get("name", "Sports Club"),
+                        "status": "invited",
+                        "created_at": now,
+                        "updated_at": now,
+                    })
+
+                register_url = f"{get_frontend_url().rstrip('/')}/register?role=doctor&email={quote(new_doctor)}&invitedBy={owner_id}"
                 await self.email_service.send_doctor_assignment_email(
                     to_email=new_doctor,
                     group_name=group.get("name", "Sports Club"),
-                    admin_name=admin_name
+                    admin_name=admin_name,
+                    register_url=register_url,
                 )
             except Exception as e:
                 logger.warning(f"Failed to dispatch doctor notification email: {e}")

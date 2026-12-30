@@ -277,18 +277,17 @@ def generate_pcma_certificate_pdf(exam: dict, verify_url: str) -> bytes:
         leading=13,
     )
 
-    decl_sig_y = decl_y - 36
     guardian_sig_drawn = False
     if exam.get("is_minor") and guardian.get("signature"):
+        decl_sig_y = decl_y - 42
         guardian_sig_drawn = _draw_sig_image(c, str(guardian.get("signature")), margin_x, decl_sig_y, 160, 38)
-    if not guardian_sig_drawn:
-        c.setFillColor(colors.HexColor("#111827"))
-        c.setFont("Helvetica-Oblique", 11)
-        c.drawString(margin_x, decl_sig_y + 12, f"/s/ {signer_name}")
+        name_y = decl_sig_y - 12 if guardian_sig_drawn else decl_y - 14
+    else:
+        name_y = decl_y - 14
 
     c.setFillColor(colors.HexColor("#111827"))
     c.setFont("Helvetica-Bold", 9.5)
-    c.drawString(margin_x, decl_sig_y - 12, signer_name)
+    c.drawString(margin_x, name_y, signer_name)
 
     # Bottom QR Verification Footer
     c.setStrokeColor(colors.HexColor("#e5e7eb"))

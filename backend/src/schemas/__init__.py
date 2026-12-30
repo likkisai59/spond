@@ -31,6 +31,7 @@ class CompleteSignupRequest(BaseModel):
     medical_council_id: str | None = Field(default=None, max_length=80)
     specialization: str | None = Field(default=None, max_length=100)
     clinic_name: str | None = Field(default=None, max_length=120)
+    invited_by_admin_id: str | None = Field(default=None, max_length=64)
 
 
 class VerifyOtpResponse(BaseModel):
@@ -47,6 +48,7 @@ class RegisterRequest(BaseModel):
     medical_council_id: str | None = Field(default=None, max_length=80)
     specialization: str | None = Field(default=None, max_length=100)
     clinic_name: str | None = Field(default=None, max_length=120)
+    invited_by_admin_id: str | None = Field(default=None, max_length=64)
 
 
 class LoginRequest(BaseModel):
@@ -90,6 +92,7 @@ class UserResponse(BaseModel):
     medical_council_id: str | None = None
     specialization: str | None = None
     clinic_name: str | None = None
+    invited_by_admin_id: str | None = None
     profile_image: str | None = None
     role: str
     accessible_modules: list[str]

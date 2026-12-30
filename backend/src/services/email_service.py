@@ -290,6 +290,7 @@ class EmailService:
         to_email: str,
         group_name: str,
         admin_name: str,
+        register_url: str | None = None,
     ) -> None:
         self._load_env()
 
@@ -302,23 +303,25 @@ class EmailService:
 
         try:
             msg = MIMEMultipart("alternative")
-            msg["From"] = f"Spond Medical <{smtp_email}>"
+            msg["From"] = f"Mukijo Medical <{smtp_email}>"
             msg["To"] = to_email
-            msg["Subject"] = f"You have been appointed Official Club Doctor for {group_name}"
+            msg["Subject"] = f"You have been invited as Club Doctor for {group_name}"
 
-            app_url = get_frontend_url()
+            app_url = get_frontend_url().rstrip("/")
             login_url = f"{app_url}/login"
+            cta_url = register_url or login_url
+            cta_label = "Register & Submit Doctor Credentials" if register_url else "Login to Medical Portal"
 
             html = f"""
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
-                <h2 style="color: #0f172a; margin-top: 0;">Official Club Doctor Appointment</h2>
+                <h2 style="color: #0f172a; margin-top: 0;">Club Doctor Invitation</h2>
                 <p>Hello,</p>
-                <p>You have been designated as the <strong>Official Club Doctor</strong> for <strong>{group_name}</strong> by {admin_name}.</p>
-                <p>You can now log in to the medical clearance portal to review player health questionnaires, conduct Pre-Competition Medical Assessments (PCMA), and issue digital clearance certificates.</p>
+                <p>You have been invited as the <strong>Official Club Doctor</strong> for <strong>{group_name}</strong> by {admin_name}.</p>
+                <p>Click below to register with your Medical Council credentials. Once submitted, <strong>{admin_name}</strong> will approve your account so you can conduct athlete PCMA-3 examinations.</p>
                 <div style="margin: 25px 0;">
-                    <a href="{login_url}" style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Login to Medical Portal</a>
+                    <a href="{cta_url}" style="background-color: #ff3b72; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">{cta_label}</a>
                 </div>
-                <p style="color: #64748b; font-size: 13px;">If you do not have an account yet, click the link above, select Register, and sign up with this email address.</p>
+                <p style="color: #64748b; font-size: 13px;">Already have a Mukijo Doctor account? <a href="{login_url}">Log in here</a> using this email address.</p>
             </div>
             """
             msg.attach(MIMEText(html, "html"))
@@ -337,15 +340,17 @@ class EmailService:
         to_email: str,
         group_name: str,
         admin_name: str,
+        register_url: str | None = None,
     ) -> None:
         """
-        Sends doctor assignment notification email asynchronously without blocking.
+        Sends doctor assignment/invitation notification email asynchronously without blocking.
         """
         await asyncio.to_thread(
             self._send_sync_doctor_assignment_email,
             to_email,
             group_name,
             admin_name,
+            register_url,
         )
 
 

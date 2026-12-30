@@ -3,14 +3,22 @@
 import * as React from "react";
 import Link from "next/link";
 import {
+  ArrowLeft,
+  Building2,
+  Check,
   CheckCircle2,
+  ChevronRight,
   ClipboardList,
+  Copy,
   Download,
   ExternalLink,
+  Mail,
   MessageSquareWarning,
+  Phone,
   Search,
   ShieldAlert,
   Stethoscope,
+  UserPlus,
   Users,
   XCircle,
 } from "lucide-react";
@@ -21,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/shared/card";
 import { EmptyCard } from "@/components/cards";
 import { Input } from "@/components/ui/input";
+import { Modal, ModalContent, ModalDescription, ModalHeader, ModalTitle } from "@/components/ui/modal";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppDispatch } from "@/store/hooks";
 import { notificationAdded } from "@/store/slices/notification-slice";
@@ -30,6 +39,7 @@ import {
   type PCMAAdminOverview,
   type PCMAAdminRecord,
   type PCMADispute,
+  type PCMADoctorInvite,
 } from "@/services/sports/pcma.service";
 import { ROUTES } from "@/constants";
 import { formatDate } from "@/utils/date";
@@ -39,25 +49,40 @@ export function PCMAAdminPage() {
   const dispatch = useAppDispatch();
   const [overview, setOverview] = React.useState<PCMAAdminOverview>({});
   const [doctors, setDoctors] = React.useState<PCMAAdminDoctor[]>([]);
+  const [invites, setInvites] = React.useState<PCMADoctorInvite[]>([]);
   const [records, setRecords] = React.useState<PCMAAdminRecord[]>([]);
   const [disputes, setDisputes] = React.useState<PCMADispute[]>([]);
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("All");
   const [loading, setLoading] = React.useState(true);
 
+  // Invite doctor modal state
+  const [inviteModalOpen, setInviteModalOpen] = React.useState(false);
+  const [inviteEmail, setInviteEmail] = React.useState("");
+  const [inviting, setInviting] = React.useState(false);
+  const [lastInviteLink, setLastInviteLink] = React.useState<string | null>(null);
+  const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [selectedDoctor, setSelectedDoctor] = React.useState<PCMAAdminDoctor | null>(null);
+  const [activeTab, setActiveTab] = React.useState("records");
+
   const loadAll = React.useCallback(async () => {
     setLoading(true);
     try {
-      const [ov, docs, recs, disps] = await Promise.all([
+      const [ov, docs, invs, recs, disps] = await Promise.all([
         pcmaService.getAdminOverview(),
         pcmaService.listAdminDoctors(),
+        pcmaService.listDoctorInvites().catch(() => []),
         pcmaService.listAdminRecords({ status: statusFilter, search }),
         pcmaService.listDisputes(),
       ]);
       setOverview(ov || {});
       setDoctors(docs || []);
+      setInvites(invs || []);
       setRecords(recs || []);
       setDisputes(disps || []);
+      setSelectedDoctor((prev) =>
+        prev ? (docs || []).find((d) => d.id === prev.id) || prev : null
+      );
     } catch {
       // keep safe state
     } finally {
@@ -70,6 +95,45 @@ export function PCMAAdminPage() {
   }, [loadAll]);
 
   const approvedDoctors = doctors.filter((d) => d.doctorStatus === "approved");
+  const pendingInvites = invites.filter(
+    (inv) => !doctors.some((d) => (d.email || "").toLowerCase() === (inv.email || "").toLowerCase())
+  );
+
+  const handleCopyInviteLink = (key: string, url: string) => {
+    navigator.clipboard.writeText(url);
+    setCopiedId(key);
+    setTimeout(() => setCopiedId((cur) => (cur === key ? null : cur)), 2000);
+  };
+
+  const handleInviteDoctor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = inviteEmail.trim();
+    if (!cleanEmail) return;
+    setInviting(true);
+    try {
+      const res = await pcmaService.inviteDoctor(cleanEmail);
+      setLastInviteLink(res?.registerUrl || null);
+      dispatch(
+        notificationAdded({
+          title: "Doctor Invite Sent",
+          message: `Invitation email sent to ${cleanEmail}. Once they register, they will appear here for your approval.`,
+          variant: "success",
+        })
+      );
+      setInviteEmail("");
+      await loadAll();
+    } catch (err: any) {
+      dispatch(
+        notificationAdded({
+          title: "Invite Failed",
+          message: err?.message || "Could not invite doctor.",
+          variant: "error",
+        })
+      );
+    } finally {
+      setInviting(false);
+    }
+  };
 
   const handleDoctorDecision = async (doctorId: string, status: "approved" | "rejected") => {
     try {
@@ -117,6 +181,205 @@ export function PCMAAdminPage() {
     }
   };
 
+  const openDoctorProfile = (doc: PCMAAdminDoctor) => {
+    setSelectedDoctor(doc);
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const renderStatusBadge = (status: PCMAAdminDoctor["doctorStatus"]) => (
+    <span
+      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold capitalize ${
+        status === "approved"
+          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+          : status === "rejected"
+            ? "bg-destructive/15 text-destructive"
+            : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+      }`}
+    >
+      {status}
+    </span>
+  );
+
+  if (selectedDoctor) {
+    const doctorExams = records.filter((r) => r.doctorId === selectedDoctor.id);
+    const fitExams = doctorExams.filter((r) => r.status === "Fit").length;
+    const restrictedExams = doctorExams.filter((r) => r.status === "Fit with restrictions").length;
+    const awaitingExams = doctorExams.filter(
+      (r) => r.status === "Awaiting Exam" || r.status === "Questionnaire Submitted"
+    ).length;
+
+    return (
+      <PageContainer as="main" className="max-w-5xl">
+        <Breadcrumb
+          items={[
+            { label: "Home", href: ROUTES.HOME },
+            { label: "Sports", href: ROUTES.SPORTS },
+            { label: "PCMA Clearance", href: ROUTES.SPORTS_PCMA_ADMIN },
+            { label: `Dr. ${selectedDoctor.fullName}` },
+          ]}
+          className="mb-4"
+        />
+
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-accent/15 text-lg font-extrabold text-accent">
+              {selectedDoctor.fullName
+                .split(" ")
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((p) => p[0]?.toUpperCase())
+                .join("") || "DR"}
+            </div>
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-2xl font-extrabold tracking-tight">Dr. {selectedDoctor.fullName}</h1>
+                {renderStatusBadge(selectedDoctor.doctorStatus)}
+              </div>
+              <p className="text-xs text-muted-foreground">{selectedDoctor.email}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setSelectedDoctor(null)}>
+              <ArrowLeft className="mr-1.5 h-4 w-4" />
+              Back to Doctors List
+            </Button>
+            {selectedDoctor.doctorStatus !== "rejected" ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-destructive"
+                onClick={() => handleDoctorDecision(selectedDoctor.id, "rejected")}
+              >
+                <XCircle className="mr-1.5 h-4 w-4" />
+                Reject
+              </Button>
+            ) : null}
+            {selectedDoctor.doctorStatus !== "approved" ? (
+              <Button
+                variant="accent"
+                size="sm"
+                onClick={() => handleDoctorDecision(selectedDoctor.id, "approved")}
+              >
+                <CheckCircle2 className="mr-1.5 h-4 w-4" />
+                Approve Doctor
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="mt-6 grid gap-6 md:grid-cols-3">
+          <Card className="p-6 space-y-4 md:col-span-2">
+            <h2 className="border-b border-border pb-3 text-xs font-extrabold uppercase tracking-wider text-accent">
+              Medical Credentials & Clinic Information
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2 text-sm">
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">Medical Council Registration No.</p>
+                <p className="font-bold">{selectedDoctor.medicalCouncilId || "Not provided"}</p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">Specialization</p>
+                <p className="font-bold">{selectedDoctor.specialization || "Sports Medicine"}</p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">Clinic / Hospital</p>
+                <p className="flex items-center gap-1.5 font-bold">
+                  <Building2 className="h-4 w-4 text-muted-foreground" />
+                  {selectedDoctor.clinicName || "N/A"}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">Phone</p>
+                <p className="flex items-center gap-1.5 font-bold">
+                  <Phone className="h-4 w-4 text-muted-foreground" />
+                  {selectedDoctor.phone || "Not provided"}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">Registered On</p>
+                <p className="font-bold">
+                  {selectedDoctor.createdAt ? formatDate(selectedDoctor.createdAt) : "N/A"}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">Approval Status</p>
+                <div className="pt-0.5">{renderStatusBadge(selectedDoctor.doctorStatus)}</div>
+              </div>
+            </div>
+            {selectedDoctor.approvalNotes ? (
+              <div className="rounded-xl border border-border bg-muted/30 p-3 text-xs">
+                <span className="font-bold">Review Notes: </span>
+                <span className="text-muted-foreground">{selectedDoctor.approvalNotes}</span>
+              </div>
+            ) : null}
+          </Card>
+
+          <Card className="p-6 space-y-4">
+            <h2 className="border-b border-border pb-3 text-xs font-extrabold uppercase tracking-wider text-accent">
+              Exam Workload
+            </h2>
+            <div className="space-y-3 text-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Assigned Athletes</span>
+                <span className="font-extrabold">{doctorExams.length}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Awaiting Exam</span>
+                <span className="font-extrabold text-sky-600 dark:text-sky-400">{awaitingExams}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Cleared Fit</span>
+                <span className="font-extrabold text-emerald-600 dark:text-emerald-400">{fitExams}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Fit w/ Restrictions</span>
+                <span className="font-extrabold text-amber-600 dark:text-amber-400">{restrictedExams}</span>
+              </div>
+            </div>
+          </Card>
+        </div>
+
+        <Card className="mt-6 overflow-hidden p-0">
+          <div className="border-b border-border px-6 py-4">
+            <h2 className="text-sm font-extrabold">Assigned Player Examinations ({doctorExams.length})</h2>
+          </div>
+          {doctorExams.length === 0 ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">
+              No athletes assigned to Dr. {selectedDoctor.fullName} yet. Assign athletes from the Player Records tab.
+            </div>
+          ) : (
+            <div className="divide-y divide-border">
+              {doctorExams.map((rec) => (
+                <div key={rec.id} className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold">{rec.playerName}</span>
+                      <PCMAStatusPill status={rec.status} />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {rec.playerEmail} · Submitted {rec.submittedAt ? formatDate(rec.submittedAt) : ""}
+                    </p>
+                  </div>
+                  {rec.certificate?.certificateNumber ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => pcmaService.downloadCertificatePdf(rec.certificate!.certificateNumber)}
+                    >
+                      <Download className="mr-1.5 h-3.5 w-3.5" />
+                      Certificate PDF
+                    </Button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </PageContainer>
+    );
+  }
+
   return (
     <PageContainer as="main">
       <Breadcrumb
@@ -130,7 +393,21 @@ export function PCMAAdminPage() {
 
       <PageHeader
         title="Club PCMA Clearance & Doctor Oversight"
-        description="Approve examining physicians, monitor player AIFF PCMA-3 clearance records, and resolve re-evaluation disputes."
+        description="Invite examining physicians, approve their credentials, monitor player clearance records, and resolve re-evaluation disputes."
+        actions={
+          <Button
+            variant="accent"
+            size="sm"
+            onClick={() => {
+              setLastInviteLink(null);
+              setInviteEmail("");
+              setInviteModalOpen(true);
+            }}
+          >
+            <UserPlus className="mr-1.5 h-4 w-4" />
+            Invite Doctor
+          </Button>
+        }
       />
 
       {/* Summary Stats */}
@@ -161,7 +438,7 @@ export function PCMAAdminPage() {
         </Card>
       </div>
 
-      <Tabs defaultValue="records" className="mt-8">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-8">
         <TabsList className="flex h-auto w-full flex-wrap gap-1 sm:w-auto">
           <TabsTrigger value="records" className="gap-1.5">
             <Users className="h-4 w-4" />
@@ -169,7 +446,11 @@ export function PCMAAdminPage() {
           </TabsTrigger>
           <TabsTrigger value="doctors" className="gap-1.5">
             <Stethoscope className="h-4 w-4" />
-            Doctor Approvals & Directory ({doctors.length})
+            Doctor Approvals ({doctors.length})
+          </TabsTrigger>
+          <TabsTrigger value="directory" className="gap-1.5">
+            <Stethoscope className="h-4 w-4" />
+            Doctors List ({doctors.length})
           </TabsTrigger>
           <TabsTrigger value="disputes" className="gap-1.5">
             <MessageSquareWarning className="h-4 w-4" />
@@ -282,42 +563,69 @@ export function PCMAAdminPage() {
           )}
         </TabsContent>
 
-        <TabsContent value="doctors" className="mt-6 space-y-4">
+        <TabsContent value="doctors" className="mt-6 space-y-5">
+          {pendingInvites.length > 0 ? (
+            <div className="space-y-2">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
+                Pending Email Invitations ({pendingInvites.length})
+              </h3>
+              <Card className="divide-y divide-border overflow-hidden p-0">
+                {pendingInvites.map((inv) => (
+                  <div key={inv.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Mail className="h-4 w-4 shrink-0 text-accent" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold">{inv.email}</p>
+                        <p className="text-xs text-muted-foreground">Invited · Awaiting doctor registration</p>
+                      </div>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleCopyInviteLink(inv.id, inv.registerUrl)}
+                    >
+                      {copiedId === inv.id ? (
+                        <Check className="mr-1 h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="mr-1 h-3.5 w-3.5" />
+                      )}
+                      {copiedId === inv.id ? "Copied" : "Copy Link"}
+                    </Button>
+                  </div>
+                ))}
+              </Card>
+            </div>
+          ) : null}
+
           {doctors.length === 0 ? (
             <EmptyCard
               icon={Stethoscope}
-              title="No doctors registered yet"
-              description="Examining physicians who sign up with the Doctor role will appear here for approval."
+              title="No doctors registered for your club yet"
+              description="Use the Invite Doctor button above to send a registration link to your club's examining physician."
             />
           ) : (
-            <div className="grid gap-4 md:grid-cols-2">
+            <Card className="divide-y divide-border overflow-hidden p-0">
               {doctors.map((doc) => (
-                <Card key={doc.id} className="p-5 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-base font-extrabold">Dr. {doc.fullName}</h3>
-                      <p className="text-xs text-muted-foreground">{doc.email}</p>
+                <div
+                  key={doc.id}
+                  onClick={() => openDoctorProfile(doc)}
+                  className="flex cursor-pointer flex-col gap-3 px-5 py-4 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-extrabold">Dr. {doc.fullName}</span>
+                      {renderStatusBadge(doc.doctorStatus)}
                     </div>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold capitalize ${
-                        doc.doctorStatus === "approved"
-                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                          : doc.doctorStatus === "rejected"
-                            ? "bg-destructive/15 text-destructive"
-                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                      }`}
-                    >
-                      {doc.doctorStatus}
-                    </span>
+                    <p className="text-xs text-muted-foreground">
+                      {doc.email} · Reg No: <strong>{doc.medicalCouncilId || "Not provided"}</strong> ·{" "}
+                      {doc.specialization || "Sports Medicine"} · {doc.clinicName || "N/A"}
+                    </p>
                   </div>
 
-                  <div className="rounded-xl border border-border bg-muted/30 p-3 text-xs space-y-1">
-                    <p><span className="text-muted-foreground">Medical Council ID:</span> <strong>{doc.medicalCouncilId || "Not provided"}</strong></p>
-                    <p><span className="text-muted-foreground">Specialization:</span> <strong>{doc.specialization || "Sports Medicine"}</strong></p>
-                    <p><span className="text-muted-foreground">Clinic / Hospital:</span> <strong>{doc.clinicName || "N/A"}</strong></p>
-                  </div>
-
-                  <div className="flex justify-end gap-2 pt-1">
+                  <div
+                    className="flex shrink-0 flex-wrap items-center gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     {doc.doctorStatus !== "rejected" ? (
                       <Button
                         variant="outline"
@@ -340,9 +648,50 @@ export function PCMAAdminPage() {
                       </Button>
                     ) : null}
                   </div>
-                </Card>
+                </div>
               ))}
-            </div>
+            </Card>
+          )}
+        </TabsContent>
+
+        <TabsContent value="directory" className="mt-6 space-y-4">
+          {doctors.length === 0 ? (
+            <EmptyCard
+              icon={Stethoscope}
+              title="No doctors in directory yet"
+              description="Doctors who register from your Invite Doctor link will appear in this list."
+            />
+          ) : (
+            <Card className="divide-y divide-border overflow-hidden p-0">
+              {doctors.map((doc) => {
+                const assignedCount = records.filter((r) => r.doctorId === doc.id).length;
+                return (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => openDoctorProfile(doc)}
+                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-muted/40"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="text-sm font-extrabold">Dr. {doc.fullName}</span>
+                        {renderStatusBadge(doc.doctorStatus)}
+                      </div>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {doc.email} · {doc.specialization || "Sports Medicine"} ·{" "}
+                        {doc.clinicName || "N/A"} · Reg: {doc.medicalCouncilId || "N/A"}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+                      <span className="hidden sm:inline font-semibold">
+                        {assignedCount} {assignedCount === 1 ? "exam" : "exams"}
+                      </span>
+                      <ChevronRight className="h-4 w-4" />
+                    </div>
+                  </button>
+                );
+              })}
+            </Card>
           )}
         </TabsContent>
 
@@ -397,6 +746,59 @@ export function PCMAAdminPage() {
           )}
         </TabsContent>
       </Tabs>
+
+      <Modal open={inviteModalOpen} onOpenChange={setInviteModalOpen}>
+        <ModalContent className="max-w-md" overlayClassName="bg-transparent backdrop-blur-md">
+          <ModalHeader>
+            <ModalTitle>Invite Club Doctor</ModalTitle>
+            <ModalDescription>
+              Send an email invitation to your club&apos;s examining physician. Once they register with their Medical Council credentials, they will appear only in your club&apos;s PCMA approval list.
+            </ModalDescription>
+          </ModalHeader>
+
+          <form onSubmit={handleInviteDoctor} className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold">Doctor Email Address *</label>
+              <Input
+                type="email"
+                required
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="doctor@clinic.com"
+              />
+            </div>
+
+            {lastInviteLink ? (
+              <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
+                <p className="font-bold text-emerald-700 dark:text-emerald-300">
+                  Invitation email sent! You can also share this direct link:
+                </p>
+                <div className="flex items-center gap-2">
+                  <Input value={lastInviteLink} readOnly className="h-8 font-mono text-[11px]" />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleCopyInviteLink("modal", lastInviteLink)}
+                  >
+                    {copiedId === "modal" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setInviteModalOpen(false)}>
+                Close
+              </Button>
+              <Button type="submit" variant="accent" disabled={inviting}>
+                <Mail className="mr-1.5 h-3.5 w-3.5" />
+                {inviting ? "Sending Invite..." : "Send Doctor Invite"}
+              </Button>
+            </div>
+          </form>
+        </ModalContent>
+      </Modal>
     </PageContainer>
   );
 }

@@ -3,6 +3,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from src.constants.pcma_questions import PCMA_3_QUESTIONS
 from src.constants.roles import ADMIN_ROLES, DOCTOR, MEMBER
@@ -10,17 +11,19 @@ from src.core.config import get_frontend_url
 from src.database.mongo import utc_now
 from src.exceptions.handlers import AppException, ForbiddenError, NotFoundError
 from src.repositories import UserRepository
-from src.repositories.pcma import PCMADisputeRepository, PCMAExamRepository
+from src.repositories.pcma import PCMADisputeRepository, PCMADoctorInviteRepository, PCMAExamRepository
 from src.repositories.sports import GroupMemberRepository, GroupRepository
 from src.schemas.pcma import (
     PCMADisputeCreateRequest,
     PCMADisputeResolveRequest,
     PCMADoctorApprovalRequest,
+    PCMADoctorInviteRequest,
     PCMAExamAssessRequest,
     PCMAQuestionnaireSubmit,
     PCMAReportAttachmentInput,
 )
 from src.services.audit_service import AuditService
+from src.services.email_service import EmailService
 from src.services.notification_service import NotificationService
 from src.services.pcma_pdf import generate_pcma_certificate_pdf
 
@@ -45,10 +48,12 @@ class PCMAService:
     def __init__(self):
         self.exams = PCMAExamRepository()
         self.disputes = PCMADisputeRepository()
+        self.invites = PCMADoctorInviteRepository()
         self.users = UserRepository()
         self.groups = GroupRepository()
         self.members = GroupMemberRepository()
         self.audit = AuditService()
+        self.email_service = EmailService()
         self.notifications = NotificationService()
 
     @staticmethod
@@ -101,12 +106,59 @@ class PCMAService:
     def get_questions(self) -> list[dict]:
         return PCMA_3_QUESTIONS
 
-    async def list_approved_doctors(self) -> list[dict]:
+    async def _get_admin_invited_doctor_emails(self, admin_id: str) -> set[str]:
+        emails: set[str] = set()
+        try:
+            invs = await self.invites.find_many({"invited_by_admin_id": str(admin_id)})
+            for inv in invs:
+                if inv.get("email"):
+                    emails.add(str(inv["email"]).strip().lower())
+        except Exception:
+            pass
+        try:
+            grps = await self.groups.find_many({"created_by": str(admin_id)})
+            for g in grps:
+                if g.get("assigned_doctor_email"):
+                    emails.add(str(g["assigned_doctor_email"]).strip().lower())
+        except Exception:
+            pass
+        return emails
+
+    @staticmethod
+    def _doctor_belongs_to_admin(doctor_doc: dict, admin_id: str, invited_emails: set[str]) -> bool:
+        if str(doctor_doc.get("invited_by_admin_id") or "") == str(admin_id):
+            return True
+        doc_email = (doctor_doc.get("email") or "").strip().lower()
+        return bool(doc_email and doc_email in invited_emails)
+
+    async def list_approved_doctors(self, player_user: dict | None = None) -> list[dict]:
         docs = await self.users.find_many({
             "role": DOCTOR,
             "doctor_status": "approved",
             "is_deleted": {"$ne": True},
         })
+        if player_user:
+            admin_ids: set[str] = set()
+            invited_emails: set[str] = set()
+            try:
+                memberships = await self.members.find_many({"user_id": player_user["id"], "status": "Active"})
+                for m in memberships:
+                    grp = await self.groups.find_by_id(m["group_id"])
+                    if grp:
+                        if grp.get("created_by"):
+                            admin_ids.add(str(grp["created_by"]))
+                        if grp.get("assigned_doctor_email"):
+                            invited_emails.add(str(grp["assigned_doctor_email"]).strip().lower())
+                for aid in admin_ids:
+                    invited_emails.update(await self._get_admin_invited_doctor_emails(aid))
+            except Exception:
+                pass
+            if admin_ids or invited_emails:
+                docs = [
+                    d for d in docs
+                    if any(self._doctor_belongs_to_admin(d, aid, invited_emails) for aid in admin_ids)
+                    or ((d.get("email") or "").strip().lower() in invited_emails)
+                ]
         return [
             {
                 "id": d["id"],
@@ -377,7 +429,9 @@ class PCMAService:
     async def get_admin_overview(self, admin_user: dict) -> dict:
         self._require_club_admin(admin_user)
         exams = await self.exams.find_many({})
-        doctors = await self.users.find_many({"role": DOCTOR, "is_deleted": {"$ne": True}})
+        all_doctors = await self.users.find_many({"role": DOCTOR, "is_deleted": {"$ne": True}})
+        invited_emails = await self._get_admin_invited_doctor_emails(admin_user["id"])
+        doctors = [d for d in all_doctors if self._doctor_belongs_to_admin(d, admin_user["id"], invited_emails)]
         disputes = await self.disputes.find_many({"status": "Open"})
 
         counts = {
@@ -405,9 +459,90 @@ class PCMAService:
                 counts["pending_count"] += 1
         return counts
 
+    async def invite_doctor(self, admin_user: dict, data: PCMADoctorInviteRequest) -> dict:
+        """Invite a doctor by email using the shared doctor assignment email workflow."""
+        self._require_club_admin(admin_user)
+        email = data.email.strip().lower()
+        admin_id = str(admin_user["id"])
+        admin_name = admin_user.get("full_name") or admin_user.get("name") or "Club Admin"
+        club_label = (data.group_name or admin_user.get("club_name") or "Your Club").strip()
+        register_url = f"{get_frontend_url().rstrip('/')}/register?role=doctor&email={quote(email)}&invitedBy={admin_id}"
+        now = utc_now()
+
+        existing_user = await self.users.find_active_by_email(email)
+        status_val = "invited"
+        doctor_id = None
+        if existing_user and existing_user.get("role") == DOCTOR:
+            status_val = "registered"
+            doctor_id = existing_user["id"]
+            if not existing_user.get("invited_by_admin_id"):
+                await self.users.update_by_id(
+                    existing_user["id"],
+                    {"invited_by_admin_id": admin_id, "club_name": existing_user.get("club_name") or club_label, "updated_at": now},
+                )
+
+        existing_inv = await self.invites.find_one({"email": email, "invited_by_admin_id": admin_id})
+        if existing_inv:
+            await self.invites.update_by_id(
+                existing_inv["id"],
+                {"club_name": club_label, "status": status_val, "doctor_id": doctor_id, "updated_at": now},
+            )
+            inv_id = existing_inv["id"]
+        else:
+            created = await self.invites.insert({
+                "email": email,
+                "invited_by_admin_id": admin_id,
+                "club_name": club_label,
+                "status": status_val,
+                "doctor_id": doctor_id,
+                "created_at": now,
+                "updated_at": now,
+            })
+            inv_id = created["id"]
+
+        await self.email_service.send_doctor_assignment_email(
+            to_email=email,
+            group_name=club_label,
+            admin_name=admin_name,
+            register_url=register_url,
+        )
+        await self.audit.log(
+            user_id=admin_id,
+            action="pcma_doctor_invited",
+            module="pcma",
+            detail=json.dumps({"email": email, "club_name": club_label}),
+        )
+        return {
+            "id": inv_id,
+            "email": email,
+            "club_name": club_label,
+            "status": status_val,
+            "register_url": register_url,
+            "created_at": now,
+        }
+
+    async def list_doctor_invites(self, admin_user: dict) -> list[dict]:
+        self._require_club_admin(admin_user)
+        admin_id = str(admin_user["id"])
+        invs = await self.invites.find_many({"invited_by_admin_id": admin_id}, sort=[("created_at", -1)])
+        base_url = get_frontend_url().rstrip("/")
+        return [
+            {
+                "id": inv["id"],
+                "email": inv.get("email"),
+                "club_name": inv.get("club_name"),
+                "status": inv.get("status") or "invited",
+                "register_url": f"{base_url}/register?role=doctor&email={quote(inv.get('email') or '')}&invitedBy={admin_id}",
+                "created_at": inv.get("created_at"),
+            }
+            for inv in invs
+        ]
+
     async def list_doctors(self, admin_user: dict) -> list[dict]:
         self._require_club_admin(admin_user)
         docs = await self.users.find_many({"role": DOCTOR, "is_deleted": {"$ne": True}}, sort=[("created_at", -1)])
+        invited_emails = await self._get_admin_invited_doctor_emails(admin_user["id"])
+        scoped_docs = [d for d in docs if self._doctor_belongs_to_admin(d, admin_user["id"], invited_emails)]
         return [
             {
                 "id": d["id"],
@@ -421,7 +556,7 @@ class PCMAService:
                 "approval_notes": d.get("doctor_approval_notes"),
                 "created_at": d.get("created_at"),
             }
-            for d in docs
+            for d in scoped_docs
         ]
 
     async def update_doctor_status(
@@ -431,6 +566,9 @@ class PCMAService:
         doc = await self.users.find_by_id(doctor_id)
         if not doc or doc.get("role") != DOCTOR:
             raise NotFoundError("Doctor account not found")
+        invited_emails = await self._get_admin_invited_doctor_emails(admin_user["id"])
+        if not self._doctor_belongs_to_admin(doc, admin_user["id"], invited_emails):
+            raise ForbiddenError("You can only approve or reject doctors invited by your club.")
 
         await self.users.update_by_id(doctor_id, {
             "doctor_status": data.status,
@@ -510,6 +648,9 @@ class PCMAService:
         doctor = await self.users.find_by_id(doctor_id)
         if not doctor or doctor.get("role") != DOCTOR or doctor.get("doctor_status") != "approved":
             raise AppException(400, "Doctor must be an approved examining physician.")
+        invited_emails = await self._get_admin_invited_doctor_emails(admin_user["id"])
+        if not self._doctor_belongs_to_admin(doctor, admin_user["id"], invited_emails):
+            raise ForbiddenError("You can only assign doctors invited by your club.")
 
         await self.exams.update_by_id(exam_id, {
             "doctor_id": doctor["id"],

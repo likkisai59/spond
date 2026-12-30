@@ -168,6 +168,15 @@ export interface PCMAAdminRecord {
   reportsCount?: number;
 }
 
+export interface PCMADoctorInvite {
+  id: string;
+  email: string;
+  clubName?: string;
+  status: string;
+  registerUrl: string;
+  createdAt?: string;
+}
+
 export interface PCMADispute {
   id: string;
   examId: string;
@@ -263,6 +272,19 @@ export const pcmaService = {
   listAdminDoctors: async (): Promise<PCMAAdminDoctor[]> => {
     const { data } = await apiClient.get("/api/v1/pcma/admin/doctors");
     return data?.data?.items || [];
+  },
+
+  listDoctorInvites: async (): Promise<PCMADoctorInvite[]> => {
+    const { data } = await apiClient.get("/api/v1/pcma/admin/doctors/invites");
+    return data?.data?.items || [];
+  },
+
+  inviteDoctor: async (email: string, groupName?: string): Promise<PCMADoctorInvite> => {
+    const { data } = await apiClient.post("/api/v1/pcma/admin/doctors/invite", {
+      email,
+      group_name: groupName,
+    });
+    return data?.data;
   },
 
   updateDoctorStatus: async (doctorId: string, status: "approved" | "rejected" | "pending", notes?: string) => {

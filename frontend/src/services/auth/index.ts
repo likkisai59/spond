@@ -14,6 +14,10 @@ export interface RegisterPayload {
   phone?: string;
   accessible_modules: string[];
   role?: string;
+  medical_council_id?: string;
+  specialization?: string;
+  clinic_name?: string;
+  invited_by_admin_id?: string;
 }
 
 export interface ForgotPasswordPayload {
@@ -36,6 +40,10 @@ export interface CompleteSignupPayload {
   phone?: string;
   accessible_modules: string[];
   role?: string;
+  medical_council_id?: string;
+  specialization?: string;
+  clinic_name?: string;
+  invited_by_admin_id?: string;
 }
 
 export interface ResetPasswordPayload {

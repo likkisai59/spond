@@ -137,6 +137,7 @@ export function RegisterForm() {
   const queryEmail = searchParams.get("email") || "";
   const queryName = searchParams.get("name") || "";
   const queryRole = (searchParams.get("role") as any) || "client";
+  const queryInvitedBy = searchParams.get("invitedBy") || "";
 
   const form = useForm<RegisterFormData>({
     resolver: zodResolver(registerSchema),
@@ -266,6 +267,7 @@ export function RegisterForm() {
               medical_council_id: pendingData.medicalCouncilId?.trim() || undefined,
               specialization: pendingData.specialization?.trim() || undefined,
               clinic_name: pendingData.clinicName?.trim() || undefined,
+              invited_by_admin_id: queryInvitedBy || undefined,
             }
           : {}),
       });

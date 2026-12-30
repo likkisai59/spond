@@ -9,6 +9,7 @@ from src.schemas.pcma import (
     PCMADisputeCreateRequest,
     PCMADisputeResolveRequest,
     PCMADoctorApprovalRequest,
+    PCMADoctorInviteRequest,
     PCMAExamAssessRequest,
     PCMAQuestionnaireSubmit,
     PCMAReportAttachmentInput,
@@ -31,8 +32,8 @@ async def get_pcma_questions() -> dict:
 
 
 @router.get("/doctors/approved")
-async def list_approved_doctors(_: dict = Depends(get_current_user)) -> dict:
-    items = await service.list_approved_doctors()
+async def list_approved_doctors(user: dict = Depends(get_current_user)) -> dict:
+    items = await service.list_approved_doctors(user)
     return {"status": "success", "data": {"items": items}}
 
 
@@ -105,6 +106,21 @@ async def get_admin_overview(user: dict = Depends(get_current_user)) -> dict:
 async def list_doctors(user: dict = Depends(get_current_user)) -> dict:
     items = await service.list_doctors(user)
     return {"status": "success", "data": {"items": items}}
+
+
+@router.get("/admin/doctors/invites")
+async def list_doctor_invites(user: dict = Depends(get_current_user)) -> dict:
+    items = await service.list_doctor_invites(user)
+    return {"status": "success", "data": {"items": items}}
+
+
+@router.post("/admin/doctors/invite")
+async def invite_doctor(
+    data: PCMADoctorInviteRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    invite = await service.invite_doctor(user, data)
+    return {"status": "success", "data": invite}
 
 
 @router.patch("/admin/doctors/{doctor_id}/status")

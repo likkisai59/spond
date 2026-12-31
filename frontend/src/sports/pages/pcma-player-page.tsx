@@ -9,6 +9,7 @@ import {
   FileText,
   HeartPulse,
   History,
+  Lock,
   MessageSquareWarning,
   ShieldCheck,
   UserCheck,
@@ -22,11 +23,12 @@ import { EmptyCard } from "@/components/cards";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Modal, ModalContent, ModalHeader, ModalTitle } from "@/components/ui/modal";
-import { useAppDispatch } from "@/store/hooks";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { selectAllGroups } from "@/store/sports/selectors";
+import { canUserAccessFeatureInGroups } from "../utils/permissions";
 import { notificationAdded } from "@/store/slices/notification-slice";
 import {
   pcmaService,
-  type ApprovedDoctor,
   type PCMAExamRecord,
   type PCMAQuestion,
   type PCMAQuestionAnswerInput,
@@ -49,15 +51,19 @@ function isDobUnder18(dob: string): boolean {
 
 export function PCMAPlayerPage() {
   const dispatch = useAppDispatch();
+  const currentUser = useAppSelector((state) => state.auth.user);
+  const groups = useAppSelector(selectAllGroups);
+  const canAccessPcma = React.useMemo(
+    () => canUserAccessFeatureInGroups(groups, currentUser, "pcma"),
+    [groups, currentUser]
+  );
   const [questions, setQuestions] = React.useState<PCMAQuestion[]>([]);
-  const [doctors, setDoctors] = React.useState<ApprovedDoctor[]>([]);
   const [exams, setExams] = React.useState<PCMAExamRecord[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [activeTab, setActiveTab] = React.useState("questionnaire");
 
   // Questionnaire form state
   const [dob, setDob] = React.useState("");
-  const [selectedDoctorId, setSelectedDoctorId] = React.useState("");
   const [guardianName, setGuardianName] = React.useState("");
   const [guardianRelation, setGuardianRelation] = React.useState("Parent");
   const [guardianPhone, setGuardianPhone] = React.useState("");
@@ -74,13 +80,11 @@ export function PCMAPlayerPage() {
   const loadData = React.useCallback(async () => {
     setLoading(true);
     try {
-      const [qs, docs, myExams] = await Promise.all([
+      const [qs, myExams] = await Promise.all([
         pcmaService.getQuestions(),
-        pcmaService.listApprovedDoctors(),
         pcmaService.getMyExams(),
       ]);
       setQuestions(qs);
-      setDoctors(docs);
       setExams(myExams);
     } catch {
       // keep empty fallback
@@ -180,7 +184,7 @@ export function PCMAPlayerPage() {
     setSubmitting(true);
     try {
       await pcmaService.submitQuestionnaire({
-        doctor_id: selectedDoctorId || null,
+        doctor_id: null,
         player_dob: dob,
         is_minor: isMinor,
         guardian_name: isMinor ? guardianName.trim() : undefined,
@@ -193,9 +197,7 @@ export function PCMAPlayerPage() {
       dispatch(
         notificationAdded({
           title: "PCMA-3 Questionnaire Submitted",
-          message: selectedDoctorId
-            ? "Your assigned physician has been notified for your physical examination."
-            : "Submitted. A Club Admin will assign an approved doctor shortly.",
+          message: "Submitted. A Club Admin will assign an approved doctor shortly.",
           variant: "success",
         })
       );
@@ -242,6 +244,7 @@ export function PCMAPlayerPage() {
     }
   };
 
+  const latestAssignedDoctorName = exams.find((ex) => ex.doctorName)?.doctorName || null;
   const latestCertifiedOrCompleted = exams.find(
     (ex) => ex.status === "Fit" || ex.status === "Fit with restrictions" || ex.status === "Not cleared" || ex.status === "Expired"
   );
@@ -262,6 +265,16 @@ export function PCMAPlayerPage() {
         description="Complete your AIFF PCMA-3 pre-exam questionnaire, track your physical checkup, and download your QR certificate."
       />
 
+      {!canAccessPcma ? (
+        <div className="mt-8">
+          <EmptyCard
+            icon={Lock}
+            title="Only club admin can see this"
+            description="PCMA Clearance has been turned off for your role by the club administrator."
+          />
+        </div>
+      ) : (
+        <>
       <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-6">
         <TabsList className="flex h-auto w-full flex-wrap gap-1 sm:w-auto">
           <TabsTrigger value="questionnaire" className="gap-1.5">
@@ -301,19 +314,13 @@ export function PCMAPlayerPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold">Select Approved Examining Doctor (Optional)</label>
-                  <select
-                    value={selectedDoctorId}
-                    onChange={(e) => setSelectedDoctorId(e.target.value)}
-                    className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                  >
-                    <option value="">Assign via Club Admin later</option>
-                    {doctors.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        Dr. {d.fullName} {d.specialization ? `(${d.specialization})` : ""} {d.clinicName ? `· ${d.clinicName}` : ""}
-                      </option>
-                    ))}
-                  </select>
+                  <label className="text-xs font-semibold">Assigned Doctor</label>
+                  <Input
+                    type="text"
+                    readOnly
+                    value={latestAssignedDoctorName ? `Dr. ${latestAssignedDoctorName}` : "To be assigned by Club Admin"}
+                    className="cursor-default bg-muted/40 text-muted-foreground"
+                  />
                 </div>
               </div>
 
@@ -585,6 +592,8 @@ export function PCMAPlayerPage() {
           </form>
         </ModalContent>
       </Modal>
+        </>
+      )}
     </PageContainer>
   );
 }

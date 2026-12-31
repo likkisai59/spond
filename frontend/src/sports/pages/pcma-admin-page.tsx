@@ -12,6 +12,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Lock,
   Mail,
   MessageSquareWarning,
   Phone,
@@ -31,7 +32,9 @@ import { EmptyCard } from "@/components/cards";
 import { Input } from "@/components/ui/input";
 import { Modal, ModalContent, ModalDescription, ModalHeader, ModalTitle } from "@/components/ui/modal";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useAppDispatch } from "@/store/hooks";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { selectAllGroups } from "@/store/sports/selectors";
+import { canUserAccessFeatureInGroups } from "../utils/permissions";
 import { notificationAdded } from "@/store/slices/notification-slice";
 import {
   pcmaService,
@@ -47,6 +50,12 @@ import { PCMAStatusPill } from "../components/pcma/certificate-preview";
 
 export function PCMAAdminPage() {
   const dispatch = useAppDispatch();
+  const currentUser = useAppSelector((state) => state.auth.user);
+  const groups = useAppSelector(selectAllGroups);
+  const canAccessPcma = React.useMemo(
+    () => canUserAccessFeatureInGroups(groups, currentUser, "pcma"),
+    [groups, currentUser]
+  );
   const [overview, setOverview] = React.useState<PCMAAdminOverview>({});
   const [doctors, setDoctors] = React.useState<PCMAAdminDoctor[]>([]);
   const [invites, setInvites] = React.useState<PCMADoctorInvite[]>([]);
@@ -395,21 +404,33 @@ export function PCMAAdminPage() {
         title="Club PCMA Clearance & Doctor Oversight"
         description="Invite examining physicians, approve their credentials, monitor player clearance records, and resolve re-evaluation disputes."
         actions={
-          <Button
-            variant="accent"
-            size="sm"
-            onClick={() => {
-              setLastInviteLink(null);
-              setInviteEmail("");
-              setInviteModalOpen(true);
-            }}
-          >
-            <UserPlus className="mr-1.5 h-4 w-4" />
-            Invite Doctor
-          </Button>
+          canAccessPcma ? (
+            <Button
+              variant="accent"
+              size="sm"
+              onClick={() => {
+                setLastInviteLink(null);
+                setInviteEmail("");
+                setInviteModalOpen(true);
+              }}
+            >
+              <UserPlus className="mr-1.5 h-4 w-4" />
+              Invite Doctor
+            </Button>
+          ) : undefined
         }
       />
 
+      {!canAccessPcma ? (
+        <div className="mt-8">
+          <EmptyCard
+            icon={Lock}
+            title="Only club admin can see this"
+            description="PCMA Clearance has been turned off for your role by the club administrator."
+          />
+        </div>
+      ) : (
+        <>
       {/* Summary Stats */}
       <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <Card className="p-4">
@@ -799,6 +820,8 @@ export function PCMAAdminPage() {
           </form>
         </ModalContent>
       </Modal>
+        </>
+      )}
     </PageContainer>
   );
 }

@@ -185,12 +185,7 @@ class PCMAService:
         if user.get("role") == DOCTOR:
             raise ForbiddenError("Doctors cannot submit athlete questionnaires.")
 
-        doctor_doc = None
-        if data.doctor_id:
-            doctor_doc = await self.users.find_by_id(data.doctor_id)
-            if not doctor_doc or doctor_doc.get("role") != DOCTOR or doctor_doc.get("doctor_status") != "approved":
-                raise AppException(400, "Selected doctor is not approved for PCMA examinations.")
-
+        # Players do not self-select doctors; only the Club Admin assigns an approved doctor.
         yes_count = sum(1 for a in data.answers if a.answer == "Yes")
         now = utc_now()
         player_name = user.get("full_name") or user.get("name") or "Athlete"
@@ -211,10 +206,10 @@ class PCMAService:
             "dpdp_consent": True,
             "dpdp_consented_at": now,
             "group_id": data.group_id,
-            "doctor_id": doctor_doc["id"] if doctor_doc else None,
-            "doctor_name": doctor_doc.get("full_name") if doctor_doc else None,
-            "doctor_email": doctor_doc.get("email") if doctor_doc else None,
-            "status": "Awaiting Exam" if doctor_doc else "Questionnaire Submitted",
+            "doctor_id": None,
+            "doctor_name": None,
+            "doctor_email": None,
+            "status": "Questionnaire Submitted",
             "questionnaire": {
                 "form_ref": "AIFF PCMA-3 (Annexure I)",
                 "submitted_at": now,
@@ -236,22 +231,14 @@ class PCMAService:
             detail=json.dumps({"exam_id": created["id"], "is_minor": data.is_minor, "yes_flags": yes_count}),
         )
 
-        if doctor_doc:
-            await self._notify(
-                doctor_doc["id"],
-                "New PCMA-3 Exam Assigned",
-                f"{player_name} submitted their PCMA-3 medical questionnaire and selected you for examination.",
-                "SYSTEM",
-            )
-        else:
-            for admin_id in await self._get_club_admin_ids(data.group_id):
-                if admin_id != str(user["id"]):
-                    await self._notify(
-                        admin_id,
-                        "PCMA Questionnaire Submitted",
-                        f"{player_name} submitted a PCMA-3 questionnaire and needs an approved doctor assigned.",
-                        "SYSTEM",
-                    )
+        for admin_id in await self._get_club_admin_ids(data.group_id):
+            if admin_id != str(user["id"]):
+                await self._notify(
+                    admin_id,
+                    "PCMA Questionnaire Submitted",
+                    f"{player_name} submitted a PCMA-3 questionnaire and needs an approved doctor assigned.",
+                    "SYSTEM",
+                )
 
         return created
 

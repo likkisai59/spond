@@ -29,6 +29,8 @@ const ROUTE_FEATURE_MAP: Partial<Record<string, keyof FeatureToggles>> = {
   [ROUTES.SPORTS_PAYMENTS]: "payments",
   [ROUTES.SPORTS_MESSAGES]: "chat",
   [ROUTES.SPORTS_FILES]: "files",
+  [ROUTES.SPORTS_PCMA_ADMIN]: "pcma",
+  [ROUTES.SPORTS_PCMA_PLAYER]: "pcma",
 };
 
 export interface DashboardLayoutProps {

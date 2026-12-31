@@ -22,6 +22,7 @@ export const DEFAULT_FEATURE_TOGGLES: FeatureToggles = {
   files: true,
   chat: true,
   attendance: true,
+  pcma: true,
 };
 
 export const DEFAULT_ROLE_PERMISSIONS: GroupRolePermissions = {

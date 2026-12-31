@@ -59,6 +59,7 @@ export interface FeatureToggles {
   files: boolean;
   chat: boolean;
   attendance?: boolean;
+  pcma?: boolean;
 }
 
 export interface GroupRolePermissions {
